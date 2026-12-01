@@ -28,6 +28,7 @@ public sealed class Vehicle
     public bool Afloat;
     public Digger Arm;
     public Helm Helm;
+    public Running Gear;
     // How hard the helm is over, -1..1 (for the hands, the tiller and the outboard).
     public float Steer;
     // Where it is, without asking the engine.
@@ -208,6 +209,7 @@ public sealed class Vehicle
         _cols = null;
         if (S.Kind == Kind.Excavator) Arm = new Digger(this);
         if (S.Speed > 0) Helm = new Helm(this);
+        if (S.Kind is Kind.Excavator or Kind.Trailer) Gear = new Running(this);
         Embedded();
         Garage.Adopted.Add(this);
         Core.Log($"adopted {S.Label} {Id} at {Pos} size {HalfL * 2:0.0}x{HalfW * 2:0.0}x{Height:0.0}");
@@ -396,6 +398,8 @@ public sealed class Vehicle
         MovedFrame = Time.frameCount;
         Rig.SetPositionAndRotation(p, r);
         Pos = p;
+        // Tracks and wheels turn by how far it really went, whoever moved it.
+        Gear?.Moved(Vector3.Dot(p - _fromPos, Core.Flat(r * Vector3.forward).normalized), Mathf.DeltaAngle(Yaw(_fromRot), Yaw(r)) * Mathf.Deg2Rad);
     }
 
     // Standing on its deck or its bed (not in a seat): where this frame's step takes a point with it.
@@ -504,6 +508,10 @@ public sealed class Vehicle
                 continue;
             }
             if (S.Tracks && Fx.TreeOf(c) is { } tree) { Garage.Fell(tree.position, dir); continue; }
+            // What it tows (or what tows it) is part of the same train.
+            if (Tow != null && Tow.Rig && c.transform.IsChildOf(Tow.Rig) || Tower != null && Tower.Rig && c.transform.IsChildOf(Tower.Rig)) continue;
+            // Loose things (cut brush, logs, crates) are pushed along, not a wall.
+            if (c.attachedRigidbody && !c.attachedRigidbody.isKinematic) continue;
             // Players (and the loose parts of their bodies) are shoved aside by the hull itself, never a wall.
             if (Core.IsPlayer(c.transform) || c.name.EndsWith("ArmCollision") || c.name.EndsWith("LegCollision") || c.transform.root.name.Contains("Player")) continue;
             blocked = true;

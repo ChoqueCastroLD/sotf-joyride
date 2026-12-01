@@ -49,7 +49,7 @@ public sealed class Spec
         },
         new()
         {
-            Kind = Kind.Trailer, Label = "trailer", Names = new[] { "HorseTrailerA" }, Streamed = true, Engine = false, Speed = 0, Reverse = 0, Turn = 0,
+            Kind = Kind.Trailer, Label = "trailer", Names = new[] { "HorseTrailerA" }, Streamed = true, Engine = false, Flip = true, Speed = 0, Reverse = 0, Turn = 0,
             Seats = new[] { new Vector3(-0.35f, 0.07f, 0.25f), new Vector3(0.35f, 0.07f, 0.25f), new Vector3(-0.35f, 0.07f, -0.35f), new Vector3(0.35f, 0.07f, -0.35f) },
             Facing = new[] { 90f, -90, 90, -90 },
         },

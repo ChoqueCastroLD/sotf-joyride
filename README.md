@@ -34,11 +34,11 @@ Sit in the cab and press **Reload (R)** to switch between driving and working th
 - **Forward / back**: lower and raise the boom.
 - **Primary action**: close the bucket. **Secondary action**: open it.
 
-The hydraulic rams follow the boom and the arm. The bucket knocks down the trees it touches, hurts whatever it lands on, breaks furniture and small structures, and a creature it closes on is carried in the bucket until you open it. Let go from high up and the fall does the rest.
+The hydraulic rams follow the boom and the arm, and the tracks run under it, each side at its own speed. The bucket knocks down the trees it touches, hurts whatever it lands on, breaks furniture and small structures, and a creature it closes on is carried in the bucket until you open it. Let go from high up and the fall does the rest.
 
 ### Towing
 
-Park an excavator with its back to either end of a horse trailer, look at that end of the trailer and press **E** to hitch it. Up to four people ride inside. Press **E** on the hitch again to let it go.
+Park an excavator with its back to the drawbar of a horse trailer (its rounded nose), look at that end of the trailer and press **E** to hitch it. Its wheels roll as you pull it. Up to four people ride inside. Press **E** on the hitch again to let it go.
 
 ### Kelvin and Virginia
 

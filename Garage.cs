@@ -274,13 +274,9 @@ public static class Garage
         foreach (var o in All)
         {
             if (o == trailer || o.S.Water || !o.S.Engine || o.Tow != null || !o.Ready || (o.Pos - trailer.Pos).sqrMagnitude > 12 * 12) continue;
+            // (Only its drawbar end: the nose of the trailer.)
             var tail = o.Pos - o.Forward * o.HalfL;
-            foreach (var e in new[] { 1, -1 })
-            {
-                if ((trailer.Pos + trailer.Forward * (e * trailer.HalfL) - tail).sqrMagnitude > 3 * 3) continue;
-                end = e;
-                return o;
-            }
+            if ((trailer.Pos + trailer.Forward * trailer.HalfL - tail).sqrMagnitude <= 3 * 3) return o;
         }
         return null;
     }
