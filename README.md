@@ -52,7 +52,7 @@ Works in co-op: **everyone needs the mod**. Any player can drive, ride, push, re
 
 - Vehicles can run creatures over. Companions are only bumped.
 - A vehicle that was wedged into rocks or bushes where the game left it can drive out of them.
-- The yacht's two wheels are one piece of the model, so the wheel itself does not turn: your hands move around its rim instead.
+- The yacht's two wheels turn together with the helm, and your hands go round with them.
 - Console commands: `joyride_status`, `joyride_goto <excavator|trailer|oldboat|yacht>` (teleports you next to the nearest one), `joyride_fuel` (fills the nearest tank).
 
 ## Install

@@ -34,6 +34,7 @@ public sealed class Helm
         _elbowL = Grip("ElbowLeft");
         _elbowR = Grip("ElbowRight");
         if (v.S.Kind == Kind.OldBoat) Outboard();
+        if (v.S.Kind == Kind.Yacht) Wheels();
         Place();
     }
 
@@ -88,6 +89,138 @@ public sealed class Helm
         _prop.gameObject.AddComponent<MeshRenderer>().sharedMaterial = _engineMat;
     }
 
+    // ---------------------------------------------------------------- the yacht's wheels
+
+    // The yacht's two wheels are one fused piece of its model, which cannot turn. It is hidden, and two wheels of our own
+    // stand in its place: rim, spokes and hub, turning together with the helm.
+    Transform _wheelL, _wheelR;
+    Renderer _fused;
+    float _nextFused, _wheelTurn;
+    static Mesh _wheelMesh;
+    static Material _wheelMat;
+    public static Vector3 WheelsAt = new(1.78f, 5.88f, -7.6f);
+    public static float WheelRadius = 0.44f, WheelSweep = 75;
+
+    void Wheels()
+    {
+        _wheelMesh ??= WheelMesh();
+        _wheelL = Wheel(-1);
+        _wheelR = Wheel(1);
+        HideFused();
+    }
+
+    Transform Wheel(int side)
+    {
+        var go = new GameObject("JoyrideWheel");
+        go.transform.SetParent(_v.Rig, false);
+        go.transform.localPosition = new Vector3(WheelsAt.x * side, WheelsAt.y, WheelsAt.z);
+        go.AddComponent<MeshFilter>().sharedMesh = _wheelMesh;
+        var r = go.AddComponent<MeshRenderer>();
+        r.enabled = false;
+        return go.transform;
+    }
+
+    // The fused wheels come and go with the streamed model: found again when it returns, and our own shown only then.
+    void HideFused()
+    {
+        _nextFused = Time.time + 1;
+        if (_fused) return;
+        var show = false;
+        foreach (var r in _v.Prop.GetComponentsInChildren<MeshRenderer>(true))
+        {
+            if (r.name != "SteeringWheel") continue;
+            _fused = r;
+            if (!_wheelMat)
+            {
+                // Its own metal, without the texture laid out for the old shape.
+                _wheelMat = new Material(r.sharedMaterial) { name = "JoyrideWheel" };
+                if (_wheelMat.HasProperty("_BaseColorMap")) _wheelMat.SetTexture("_BaseColorMap", null);
+                if (_wheelMat.HasProperty("_BaseColor")) _wheelMat.SetColor("_BaseColor", new Color(0.09f, 0.09f, 0.1f));
+                if (_wheelMat.HasProperty("_Metallic")) _wheelMat.SetFloat("_Metallic", 0.85f);
+                if (_wheelMat.HasProperty("_Smoothness")) _wheelMat.SetFloat("_Smoothness", 0.55f);
+            }
+            r.enabled = false;
+            show = true;
+            break;
+        }
+        foreach (var w in new[] { _wheelL, _wheelR })
+        {
+            if (!w) continue;
+            var mr = w.GetComponent<MeshRenderer>();
+            if (_wheelMat) mr.sharedMaterial = _wheelMat;
+            mr.enabled = show || _fused;
+        }
+    }
+
+    // A ship's wheel lying in the XY plane: a round rim, eight spokes and a hub.
+    static Mesh WheelMesh()
+    {
+        var v = new List<Vector3>();
+        var t = new List<int>();
+        const int ring = 40, tube = 8;
+        const float minor = 0.018f;
+        for (var i = 0; i <= ring; i++)
+        {
+            var a = i * Mathf.PI * 2 / ring;
+            var center = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0);
+            for (var j = 0; j <= tube; j++)
+            {
+                var b = j * Mathf.PI * 2 / tube;
+                v.Add(center * (1 + Mathf.Cos(b) * minor / 1f * 1f) * 1f + Vector3.forward * (Mathf.Sin(b) * minor));
+            }
+        }
+        // (The rim is built at radius 1 and the whole wheel is scaled by its real radius below; the tube keeps its thickness.)
+        for (var i = 0; i < v.Count; i++)
+        {
+            var p = v[i];
+            var flat = new Vector2(p.x, p.y);
+            var r = flat.magnitude;
+            var dir = flat / Mathf.Max(r, 1e-5f);
+            var off = r - 1;
+            v[i] = new Vector3(dir.x * (WheelRadius + off), dir.y * (WheelRadius + off), p.z);
+        }
+        for (var i = 0; i < ring; i++)
+            for (var j = 0; j < tube; j++)
+            {
+                int a = i * (tube + 1) + j, b = a + tube + 1;
+                t.Add(a); t.Add(b); t.Add(a + 1);
+                t.Add(a + 1); t.Add(b); t.Add(b + 1);
+            }
+        void Box(Vector3 from, Vector3 to, float half)
+        {
+            var axis = (to - from).normalized;
+            var side = Vector3.Cross(axis, Vector3.forward).normalized * half;
+            var deep = Vector3.forward * half;
+            var s = v.Count;
+            foreach (var end in new[] { from, to })
+            {
+                v.Add(end - side - deep); v.Add(end + side - deep); v.Add(end + side + deep); v.Add(end - side + deep);
+            }
+            int[] quads = { 0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 3, 0, 4, 7, 0, 3, 2, 1, 4, 5, 6, 7 };
+            for (var q = 0; q < quads.Length; q += 4)
+            {
+                t.Add(s + quads[q]); t.Add(s + quads[q + 1]); t.Add(s + quads[q + 2]);
+                t.Add(s + quads[q]); t.Add(s + quads[q + 2]); t.Add(s + quads[q + 3]);
+                // Both faces, so no spoke shows a hole from behind.
+                t.Add(s + quads[q + 2]); t.Add(s + quads[q + 1]); t.Add(s + quads[q]);
+                t.Add(s + quads[q + 3]); t.Add(s + quads[q + 2]); t.Add(s + quads[q]);
+            }
+        }
+        for (var k = 0; k < 8; k++)
+        {
+            var a = k * Mathf.PI / 4;
+            var dir = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0);
+            Box(dir * 0.04f, dir * WheelRadius, 0.011f);
+        }
+        Box(new Vector3(0, 0, -0.035f), new Vector3(0, 0, 0.035f), 0.05f);
+        var m = new Mesh { name = "JoyrideWheel" };
+        m.SetVertices(v.ToArray());
+        m.SetTriangles(t.ToArray(), 0);
+        m.RecalculateNormals();
+        m.RecalculateBounds();
+        return m;
+    }
+
     // Tuned against the models (public so a test can nudge them).
     public static Vector3 MotorOffset = new(0, -0.62f, 0), MotorTilt = new(0, 180, 0);
     Vector3 MotorAt => new(0, _v.Height * 0.95f, -_v.HalfL - 0.02f);
@@ -107,8 +240,11 @@ public sealed class Helm
                 _elbowR.localPosition = new Vector3(0.55f, 0.75f, -0.1f);
                 break;
             case Kind.Yacht:
-                // Both hands on the rim of the wheel in front; they walk around it as it is turned.
-                var turn = Quaternion.AngleAxis(-steer * 40, Vector3.forward);
+                // Both hands on the rim of the wheel in front: the wheels turn, and the hands go round with them.
+                _wheelTurn = Mathf.Lerp(_wheelTurn, -steer * WheelSweep, Mathf.Min(1, 6 * Time.deltaTime));
+                var turn = Quaternion.AngleAxis(_wheelTurn, Vector3.forward);
+                if (_wheelL) _wheelL.localRotation = turn;
+                if (_wheelR) _wheelR.localRotation = turn;
                 _left.localPosition = WheelAt + turn * new Vector3(-WheelGrip, 0.1f, 0);
                 _right.localPosition = WheelAt + turn * new Vector3(WheelGrip, 0.1f, 0);
                 _elbowL.localPosition = new Vector3(-0.5f, 1.05f, -0.1f);
@@ -135,7 +271,7 @@ public sealed class Helm
         }
     }
 
-    public static Vector3 ExLeft = new(-0.55f, 0.74f, 0.8f), ExRight = new(0.52f, 0.74f, 0.72f);
+    public static Vector3 ExLeft = new(-0.56f, 0.74f, 0.9f), ExRight = new(0.52f, 0.74f, 0.72f);
     public static Vector3 WheelAt = new(0, 0.86f, 0.45f), TillerAt = new(0.12f, 0.12f, 0.55f);
     public static float WheelGrip = 0.3f;
 
@@ -143,8 +279,9 @@ public sealed class Helm
     public void Tick()
     {
         if (!_root) return;
+        if (_wheelL && Time.time >= _nextFused) HideFused();
         // (A boat under way with nobody at the tiller still turns its propeller.)
-        if (_driver == 0) { if (_prop && Mathf.Abs(_v.Speed) > 0.05f) Place(); return; }
+        if (_driver == 0) { if (_prop && Mathf.Abs(_v.Speed) > 0.05f || _wheelL && Mathf.Abs(_wheelTurn) > 0.5f) Place(); return; }
         _root.SetPositionAndRotation(_v.SeatPos(0), _v.SeatRot(0));
         Place();
         // The game drops arm IK when it likes (putting an item away, a hit, a pose change): taken back twice a second.
@@ -154,10 +291,18 @@ public sealed class Helm
         {
             var left = _ik._leftHandIKOperation;
             var right = _ik._rightHandIKOperation;
-            if (_wantLeft && (left == null || !left._running || left._relativeTo != _left)) Hold(false);
-            if (right == null || !right._running || right._relativeTo != _right) Hold(true);
+            if (_wantLeft && !Holds(left, _left)) Hold(false);
+            if (!Holds(right, _right)) Hold(true);
         }
         catch (Exception e) { Core.Err(e); }
+    }
+
+    // (Pointers, not ==: two wrappers of the same game object are not equal.)
+    static bool Holds(IkTargetsController.IkOperation op, Transform grip)
+    {
+        if (op == null || !op._running) return false;
+        var to = op._relativeTo;
+        return to && to.Pointer == grip.Pointer;
     }
 
     // One hand to its grip, and kept there as the grip moves.
