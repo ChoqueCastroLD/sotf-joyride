@@ -1,0 +1,161 @@
+using RedLoader;
+using Sons.Ai.Vail;
+using SonsSdk;
+using SonsSdk.Networking;
+using TheForest.Utils;
+using UnityEngine;
+
+namespace Joyride;
+
+// Start and stop, the frame ticks, who is playing, and a few world helpers.
+public static class Core
+{
+    public static bool InGame;
+    public static bool Host => !Net.Client;
+    public static readonly List<(ulong id, Transform t)> Players = new();
+    // Actors riding or carried by a vehicle: their own brain is off (see Patches).
+    public static readonly HashSet<IntPtr> Held = new();
+    static HarmonyLib.Harmony _h;
+    static LemonAction _upd, _late;
+    static LemonAction<ESonsScene> _scene;
+    static float _nextPlayers;
+    static readonly HashSet<string> Seen = new();
+
+    public static void Boot()
+    {
+        if (AppDomain.CurrentDomain.GetData("joyride.stop") is Action old) try { old(); } catch (Exception e) { RLog.Error(e); }
+        _h = new HarmonyLib.Harmony("joyride");
+        _h.PatchAll(typeof(Core).Assembly);
+        Packets.Register(Net.Event);
+        _upd = () => Safe(Tick);
+        _late = () => Safe(Late);
+        _scene = s => { if (s != ESonsScene.Game) { Leave(); Garage.Saved = null; } };
+        GlobalEvents.OnUpdate.Subscribe(_upd);
+        GlobalEvents.OnLateUpdate.Subscribe(_late);
+        SdkEvents.OnSonsSceneInitialized.Subscribe(_scene);
+        AppDomain.CurrentDomain.SetData("joyride.stop", (Action)Stop);
+    }
+
+    static void Stop()
+    {
+        Leave();
+        GlobalEvents.OnUpdate.Unsubscribe(_upd);
+        GlobalEvents.OnLateUpdate.Unsubscribe(_late);
+        SdkEvents.OnSonsSceneInitialized.Unsubscribe(_scene);
+        Packets.Unregister(Net.Event);
+        _h?.UnpatchSelf();
+    }
+
+    public static void Log(object o) => RLog.Msg("[Joyride] " + o);
+
+    public static void Err(Exception e)
+    {
+        if (Seen.Add(e.Message)) RLog.Error("[Joyride] " + e);
+    }
+
+    static void Safe(Action a)
+    {
+        try { a(); }
+        catch (Exception e) { Err(e); }
+    }
+
+    static void Enter()
+    {
+        InGame = true;
+        RefreshPlayers();
+        Garage.Open();
+        if (Net.Client) Net.Hello();
+    }
+
+    static void Leave()
+    {
+        if (!InGame) return;
+        InGame = false;
+        Rider.Reset();
+        Crew.Clear();
+        Garage.Close();
+        Fx.Clear();
+        Hud.Clear();
+        Held.Clear();
+    }
+
+    static void Tick()
+    {
+        if (!InGame)
+        {
+            if (LocalPlayer.IsInWorld && LocalPlayer.Transform) Enter();
+            return;
+        }
+        if (!LocalPlayer.Transform) return;
+        if (Time.time >= _nextPlayers) RefreshPlayers();
+        Garage.Tick();
+        Rider.Tick();
+        if (Host) Crew.Tick();
+    }
+
+    static void Late()
+    {
+        if (!InGame || !LocalPlayer.Transform) return;
+        Garage.Late();
+        Rider.Late();
+        Hud.Tick();
+        if (Host) Crew.Late();
+    }
+
+    static void RefreshPlayers()
+    {
+        _nextPlayers = Time.time + 0.25f;
+        Players.Clear();
+        Players.Add((Net.Me, LocalPlayer.Transform));
+        if (!Net.Online || !PlayerTracker.Instance) return;
+        foreach (var p in PlayerTracker.Instance.AllPlayers)
+            if (p && p.transform.Pointer != LocalPlayer.Transform.Pointer && Net.IdOf(p.transform) is var pid && pid != 0) Players.Add((pid, p.transform));
+    }
+
+    public static Transform PlayerById(ulong id)
+    {
+        foreach (var p in Players) if (p.id == id && p.t) return p.t;
+        return null;
+    }
+
+    public static bool IsPlayer(Transform t)
+    {
+        foreach (var p in Players) if (p.t && t.IsChildOf(p.t)) return true;
+        return false;
+    }
+
+    public static Vector3 Flat(Vector3 v) => new(v.x, 0, v.z);
+
+    public static float TerrainY(Vector3 p) => Terrain.activeTerrain is { } t ? t.SampleHeight(p) + t.transform.position.y : p.y;
+
+    // How far under water the ground is at this spot (0 on dry land), and where the surface is.
+    public static float WaterDepth(Vector3 p, out float surface)
+    {
+        var g = new Vector3(p.x, TerrainY(p) + 0.05f, p.z);
+        var d = Sons.Physics.WaterUtilities.WorldPositionDepthInWater(g, false);
+        surface = g.y + d;
+        return d;
+    }
+
+    static int _solid = -1;
+
+    // Everything a wheel or a hull can rest on or bump into: not players, creatures, pickups, triggers or water.
+    public static int Solid
+    {
+        get
+        {
+            if (_solid != -1) return _solid;
+            var m = ~0;
+            foreach (var n in new[] { "Player", "Character", "CharacterTrigger", "PickUp", "ImpactDetect", "Pusher", "Grab", "Water", "UI", "TransparentFX", "Ignore Raycast", "CullingNone", "PlayerCollisionOnly" })
+            {
+                var l = LayerMask.NameToLayer(n);
+                if (l >= 0) m &= ~(1 << l);
+            }
+            return _solid = m;
+        }
+    }
+
+    public static readonly int TerrainLayer = LayerMask.NameToLayer("Terrain");
+
+    public static int Creatures => LayerMask.NameToLayer("Character") is var l and >= 0 ? 1 << l : 0;
+}

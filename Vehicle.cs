@@ -1,0 +1,550 @@
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using Sons.Ai.Vail;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace Joyride;
+
+// One vehicle of the island. Until somebody uses it, it is just the game's prop where the game put it. The first use
+// "adopts" it: the prop goes under a rig of ours (origin at the bottom centre of the body, +Z along its nose) that we move.
+// Whoever drives or pushes it moves it on their own machine and tells the others; everyone else follows what they hear.
+public sealed class Vehicle
+{
+    // Seat values that are not players.
+    public const ulong Kelvin = 2, Virginia = 3;
+
+    public readonly int Id;
+    public readonly Spec S;
+    public readonly Transform Prop;
+    public readonly Vector3 Home;
+    public Transform Rig;
+    public float HalfL, HalfW, Height;
+    public float Fuel, Speed;
+    public readonly ulong[] Seats;
+    public readonly float[] Aux = new float[3];
+    public Vector3 Push;
+    // This machine moves it until then even with nobody at the wheel (a push, or rolling to a stop after the driver left).
+    public float LocalUntil = -1;
+    public bool Afloat;
+    public Digger Arm;
+    public Helm Helm;
+    // How hard the helm is over, -1..1 (for the hands, the tiller and the outboard).
+    public float Steer;
+    // Where it is, without asking the engine.
+    public Vector3 Pos;
+    public float NextSplash;
+    public int MovedFrame;
+    // The trailer this one pulls, who pulls this one, and which end of it is hitched (1 nose, -1 tail).
+    public Vehicle Tow, Tower;
+    public int TowEnd = 1;
+    // What stopped it last (for the status command).
+    public string LastBlock;
+
+    bool _measured;
+    Vector3 _vPos, _offPos;
+    Quaternion _vRot, _offRot;
+    Vector3 _up = Vector3.up;
+    Vector3 _netPos, _fromPos, _wedgedAt;
+    Quaternion _netRot, _fromRot;
+    float _netAt = -10, _sentAt = -10, _bob, _yaw, _depth, _line, _roll, _pitch;
+    Vector3 _sentPos;
+    Quaternion _sentRot;
+    Collider[] _cols;
+    readonly Dictionary<IntPtr, float> _rammed = new();
+    readonly HashSet<IntPtr> _wedged = new();
+    Crest.SampleHeightHelper _wave;
+
+    public Vehicle(int id, Spec s, Transform prop, Vector3 at)
+    {
+        Id = id;
+        S = s;
+        Prop = prop;
+        Home = Pos = at;
+        Seats = new ulong[s.Seats.Length];
+        // What was left in the tank when it was abandoned: a little, never the same.
+        Fuel = s.Engine ? 0.08f + (Mathf.Abs(id) % 97) / 97f * 0.3f : 0;
+    }
+
+    public bool Adopted => Rig;
+    // Moved on this machine right now (driven, pushed, or pulled by something that is).
+    public bool Local => Rider.Driving(this) || Time.time < LocalUntil || Tower != null && Tower.Local;
+    public Quaternion Rot => Rig ? Rig.rotation : _vRot;
+    public Vector3 Forward => Rot * Vector3.forward;
+    public bool Toy;
+    public bool Ready => _measured || !Toy && Measure();
+    public bool Loaded => Prop && Prop.gameObject.activeInHierarchy;
+
+    public bool HasRiders
+    {
+        get
+        {
+            foreach (var s in Seats) if (s != 0) return true;
+            return false;
+        }
+    }
+
+    public bool HasPlayers
+    {
+        get
+        {
+            foreach (var s in Seats) if (s != 0 && s != Kelvin && s != Virginia) return true;
+            return false;
+        }
+    }
+
+    public int SeatOf(ulong who)
+    {
+        for (var i = 0; i < Seats.Length; i++) if (Seats[i] == who) return i;
+        return -1;
+    }
+
+    public int FreeSeat(bool fromBack)
+    {
+        if (fromBack) { for (var i = Seats.Length - 1; i >= 1; i--) if (Seats[i] == 0) return i; }
+        else for (var i = 0; i < Seats.Length; i++) if (Seats[i] == 0) return i;
+        return -1;
+    }
+
+    // ---------------------------------------------------------------- the body
+
+    // Size and nose of the body, from its meshes (they are there once the prop has streamed in).
+    bool Measure()
+    {
+        if (!Prop) return false;
+        var any = false;
+        var min = Vector3.positiveInfinity;
+        var max = Vector3.negativeInfinity;
+        foreach (var mf in Prop.GetComponentsInChildren<MeshFilter>(true))
+        {
+            var m = mf.sharedMesh;
+            if (!m || S.Body != null && !mf.name.Contains(S.Body)) continue;
+            var b = m.bounds;
+            for (var i = 0; i < 8; i++)
+            {
+                var c = b.center + Vector3.Scale(b.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+                var p = Prop.InverseTransformPoint(mf.transform.TransformPoint(c));
+                min = Vector3.Min(min, p);
+                max = Vector3.Max(max, p);
+            }
+            any = true;
+        }
+        if (!any) return false;
+        var size = max - min;
+        var center = (min + max) * 0.5f;
+        var ls = Prop.lossyScale;
+        var alongX = size.x * Mathf.Abs(ls.x) > size.z * Mathf.Abs(ls.z);
+        var nose = alongX ? Vector3.right : Vector3.forward;
+        if (S.Flip) nose = -nose;
+        HalfL = (alongX ? size.x * Mathf.Abs(ls.x) : size.z * Mathf.Abs(ls.z)) * 0.5f;
+        // A model boat on a shelf is not something to sit in.
+        if (HalfL < 0.9f) { Toy = true; return false; }
+        HalfW = (alongX ? size.z * Mathf.Abs(ls.z) : size.x * Mathf.Abs(ls.x)) * 0.5f;
+        Height = size.y * Mathf.Abs(ls.y);
+        _vPos = Prop.TransformPoint(new Vector3(center.x, min.y, center.z));
+        _vRot = Prop.rotation * Quaternion.LookRotation(nose, Vector3.up);
+        Pos = _vPos;
+        _measured = true;
+        return true;
+    }
+
+    // First use on this machine: from its own meshes.
+    public bool Adopt()
+    {
+        if (Rig) return true;
+        if (!Ready) return false;
+        MakeRig(_vPos, _vRot);
+        Prop.SetParent(Rig, true);
+        _offPos = Prop.localPosition;
+        _offRot = Prop.localRotation;
+        Finish();
+        return true;
+    }
+
+    // Adopted elsewhere (another player, or a save): same rig, even if the prop has not streamed in here yet.
+    public void AdoptAs(Vector3 pos, Quaternion rot, Vector3 offPos, Quaternion offRot, float halfL, float halfW, float height)
+    {
+        HalfL = halfL;
+        HalfW = halfW;
+        Height = height;
+        _measured = true;
+        if (Rig) { SetPose(pos, rot); return; }
+        MakeRig(pos, rot);
+        var ls = Prop.lossyScale;
+        Prop.SetParent(Rig, false);
+        Prop.localPosition = _offPos = offPos;
+        Prop.localRotation = _offRot = offRot;
+        Prop.localScale = ls;
+        Finish();
+    }
+
+    void MakeRig(Vector3 pos, Quaternion rot)
+    {
+        Garage.Release(Prop.gameObject);
+        var go = new GameObject("JoyrideVehicle");
+        Rig = go.transform;
+        Rig.SetPositionAndRotation(pos, rot);
+        _up = rot * Vector3.up;
+        _yaw = Yaw(rot);
+        Pos = pos;
+    }
+
+    // How the hull sat in the water where the game left it (a yacht keeps its own waterline).
+    void Waterline()
+    {
+        _line = -S.Sink * Height;
+        if (!S.Water) return;
+        var depth = Core.WaterDepth(Pos, out var surface);
+        if (depth >= S.Draft && Mathf.Abs(Pos.y - surface) < Height) _line = Pos.y - surface;
+    }
+
+    void Finish()
+    {
+        Waterline();
+        if (!Prop.gameObject.activeSelf) Prop.gameObject.SetActive(true);
+        // One kinematic body for every collider of the prop: moving it is cheap, and it shoves what it touches.
+        var rb = Rig.gameObject.AddComponent<Rigidbody>();
+        rb.isKinematic = true;
+        rb.useGravity = false;
+        _cols = null;
+        if (S.Kind == Kind.Excavator) Arm = new Digger(this);
+        if (S.Speed > 0) Helm = new Helm(this);
+        Embedded();
+        Garage.Adopted.Add(this);
+        Core.Log($"adopted {S.Label} {Id} at {Pos} size {HalfL * 2:0.0}x{HalfW * 2:0.0}x{Height:0.0}");
+    }
+
+    public void Offsets(out Vector3 pos, out Quaternion rot)
+    {
+        pos = _offPos;
+        rot = _offRot;
+    }
+
+    public Collider[] Colliders => _cols ??= Rig ? Rig.GetComponentsInChildren<Collider>(true) : Array.Empty<Collider>();
+
+    // The prop streams its model in and out: colliders found again after that.
+    public void Refresh() => _cols = null;
+
+    public void SetPose(Vector3 pos, Quaternion rot)
+    {
+        if (!Rig) return;
+        Rig.SetPositionAndRotation(pos, rot);
+        _up = rot * Vector3.up;
+        _yaw = Yaw(rot);
+        Pos = pos;
+    }
+
+    // Heading of a (possibly tilted) rig: where its nose points on the map.
+    static float Yaw(Quaternion rot)
+    {
+        var f = Core.Flat(rot * Vector3.forward);
+        return f.sqrMagnitude < 1e-6f ? rot.eulerAngles.y : Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg;
+    }
+
+    // ---------------------------------------------------------------- seats
+
+    public Vector3 SeatPos(int i)
+    {
+        if (Arm != null && Arm.Cab) return Arm.SeatPos;
+        var s = S.Seats[i];
+        return Pos + Rot * (S.Metres ? s : new Vector3(s.x * HalfW, s.y * Height, s.z * HalfL));
+    }
+
+    public Quaternion SeatRot(int i) => Arm != null && Arm.Cab ? Arm.SeatRot : Rot * Quaternion.Euler(0, S.Facing[i], 0);
+
+    // Where someone getting off stands: beside their seat, else behind, else in front.
+    public Vector3 ExitSpot(int seat)
+    {
+        // Off a yacht's seat you are still on its deck.
+        if (S.Kind == Kind.Yacht) return SeatPos(seat) + Vector3.up * 0.25f - Rot * Vector3.right * (Mathf.Sign(S.Seats[seat].x) * 0.5f);
+        var s = S.Seats[seat];
+        var side = s.x < 0 ? -1 : 1;
+        var rot = Quaternion.Euler(0, Rot.eulerAngles.y, 0);
+        var z = s.z * HalfL;
+        foreach (var off in new[] { new Vector3(side * (HalfW + 0.8f), 0, z), new Vector3(-side * (HalfW + 0.8f), 0, z), new Vector3(0, 0, -HalfL - 1), new Vector3(0, 0, HalfL + 1) })
+        {
+            var p = Pos + rot * off;
+            var depth = Core.WaterDepth(p, out var surface);
+            // In deep water they swim; on land or in the shallows they stand on the ground.
+            p.y = depth > 1.2f ? surface - 1.2f : Ground(p, Pos.y + 2, out var y) ? y : Core.TerrainY(p);
+            if (!Physics.CheckCapsule(p + Vector3.up * 0.5f, p + Vector3.up * 1.6f, 0.3f, Core.Solid, QueryTriggerInteraction.Ignore)) return p + Vector3.up * 0.1f;
+        }
+        return Pos + Vector3.up * (Height + 0.3f);
+    }
+
+    // ---------------------------------------------------------------- moving it
+
+    static readonly Il2CppStructArray<RaycastHit> Hits = new(16);
+    static readonly Il2CppReferenceArray<Collider> Near = new(32);
+
+    // The ground under a point (not the vehicle itself), looked for from a little above its floor so it can go under roofs.
+    bool Ground(Vector3 p, float from, out float y)
+    {
+        y = 0;
+        var n = Physics.RaycastNonAlloc(new Vector3(p.x, from, p.z), Vector3.down, Hits, 30, Core.Solid, QueryTriggerInteraction.Ignore);
+        var best = float.MaxValue;
+        for (var i = 0; i < n; i++)
+        {
+            var h = Hits[i];
+            if (h.distance >= best || Rig && h.collider.transform.IsChildOf(Rig)) continue;
+            best = h.distance;
+            y = h.point.y;
+        }
+        return best < float.MaxValue;
+    }
+
+    // Driven or pushed here: one step. throttle and steer are -1..1.
+    public void Simulate(float throttle, float steer, bool brake, float dt)
+    {
+        if (!Rig) return;
+        // A hull sitting on the bottom in the shallows can still crawl off it; high and dry it cannot move itself.
+        var aground = S.Water && !Afloat;
+        // (A yacht has the power to drag its keel off a beach; a small boat has to be pushed.)
+        var canDrive = S.Speed > 0 && (!S.Engine || Fuel > 0) && (!aground || _depth > 0.12f || S.Kind == Kind.Yacht);
+        var target = !canDrive || brake ? 0 : aground ? throttle * S.Crawl : throttle >= 0 ? throttle * S.Speed : throttle * S.Reverse;
+        var slowing = Mathf.Abs(target) < Mathf.Abs(Speed) || target * Speed < 0;
+        // A hull afloat carries its way; wheels and tracks pull up quickly; a keel in the sand stops dead.
+        var rate = aground && slowing ? 14 : brake ? S.Accel * 4 : slowing ? S.Water && target == 0 ? S.Accel * 0.5f : S.Accel * 1.8f : S.Accel;
+        var before = Speed;
+        Speed = Mathf.MoveTowards(Speed, target, rate * dt);
+        if (S.Engine && canDrive && !brake && Mathf.Abs(throttle) > 0.05f) Fuel = Mathf.Max(0, Fuel - Mathf.Abs(throttle) * dt / S.Tank);
+        Steer = Mathf.MoveTowards(Steer, steer, 4 * dt);
+        var yaw = _yaw;
+        // Wheels and rudders only bite with way on (backwards they steer the other way); tracks turn on the spot.
+        var grip = S.Tracks ? canDrive ? 1 : 0 : Mathf.Clamp(Speed / 2.5f, -1, 1);
+        // (The helm takes a moment to come over: no twitching.)
+        yaw += Steer * S.Turn * grip * dt;
+        _yaw = yaw;
+        // How the body carries itself: a boat banks into its turn, a yacht heels away from it, tracks rock when they bite or brake.
+        var way = S.Speed > 0 ? Mathf.Clamp(Speed / S.Speed, -1, 1) : 0;
+        var roll = !S.Water || !Afloat ? 0 : S.Kind == Kind.Yacht ? Steer * way * 4 : -Steer * way * 9;
+        var pitch = S.Tracks && dt > 0 ? Mathf.Clamp((Speed - before) / dt / S.Accel, -2, 2) * -1.6f : 0;
+        _roll = Mathf.Lerp(_roll, roll, Mathf.Min(1, 3 * dt));
+        _pitch = Mathf.Lerp(_pitch, pitch, Mathf.Min(1, 5 * dt));
+        var fwd = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
+        var move = fwd * (Speed * dt) + Push * dt;
+        Push = Vector3.MoveTowards(Push, Vector3.zero, 2.2f * dt);
+        var pos = Rig.position;
+        var next = pos + move;
+        if (move.sqrMagnitude > 1e-9f && (Blocked(next, yaw, move.normalized) || Drowns(pos, next)))
+        {
+            if (Mathf.Abs(Speed) > 2) Fx.Bump(this);
+            Speed *= -0.15f;
+            Push = Vector3.zero;
+            next = pos;
+        }
+        Place(pos, next, yaw, dt);
+        Arm?.Apply();
+        Tell();
+        Tow?.Trail(this, dt);
+    }
+
+    void Place(Vector3 pos, Vector3 next, float yaw, float dt)
+    {
+        var fwd = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
+        var right = Quaternion.Euler(0, yaw, 0) * Vector3.right;
+        if (S.Water)
+        {
+            var depth = _depth = Core.WaterDepth(next, out var surface);
+            Afloat = depth >= S.Draft;
+            if (Afloat)
+            {
+                // Riding the water: on the swell the sea really has there (height and slope), with a slow roll of its own
+                // and a nose that lifts with speed. A small hull rides every wave; a big one only the long ones.
+                _bob += dt;
+                var k = Mathf.Clamp01(1.2f / Mathf.Max(HalfL, 0.6f));
+                var swell = Vector3.up;
+                try
+                {
+                    _wave ??= new Crest.SampleHeightHelper();
+                    _wave.Init(next, Mathf.Max(1.5f, HalfW * 2.5f), false, null);
+                    // (Lakes have no swell: the sea's answer is far from their surface and is ignored.)
+                    if (_wave.Sample(out float h, out Vector3 n) && Mathf.Abs(h - surface) < 2.5f) { surface = h; swell = Vector3.Slerp(Vector3.up, n, S.Kind == Kind.Yacht ? 0.35f : 0.8f); }
+                }
+                catch (Exception e) { Core.Err(e); }
+                var up = Quaternion.FromToRotation(Vector3.up, swell) * (Quaternion.Euler(0, yaw, 0) * (Quaternion.Euler(Mathf.Sin(_bob * 1.3f) * 1.2f * k - Mathf.Clamp(Speed, 0, 12) * 0.35f * k, 0, Mathf.Sin(_bob * 0.9f + 1) * 1.8f * k) * Vector3.up));
+                _up = Vector3.Slerp(_up, up, Mathf.Min(1, 5 * dt)).normalized;
+                next.y = Mathf.Lerp(pos.y, surface + _line, Mathf.Min(1, 8 * dt));
+                Move(next, Quaternion.LookRotation(Vector3.ProjectOnPlane(fwd, _up).normalized, _up) * Quaternion.Euler(_pitch, 0, _roll));
+                return;
+            }
+        }
+        // On the ground: it sits on what is under its four corners.
+        var from = pos.y + Mathf.Min(2.2f, Height * 0.6f + 0.6f);
+        var a = next + fwd * (HalfL * 0.8f);
+        var b = next - fwd * (HalfL * 0.8f);
+        var w = right * (HalfW * 0.8f);
+        var fl = Corner(a - w, from);
+        var fr = Corner(a + w, from);
+        var rl = Corner(b - w, from);
+        var rr = Corner(b + w, from);
+        var front = (fl + fr) * 0.5f;
+        var rear = (rl + rr) * 0.5f;
+        var normal = Vector3.Cross(front - rear, (fr + rr) * 0.5f - (fl + rl) * 0.5f).normalized;
+        if (normal.y < 0) normal = -normal;
+        // Too steep to climb: it stays where it was (it can still settle where it stands).
+        if (normal.y < 0.72f && (next - pos).sqrMagnitude > 1e-9f) { Speed = 0; Push = Vector3.zero; next = pos; normal = _up; LastBlock = "steep"; }
+        else next.y = Mathf.Lerp(pos.y, (fl.y + fr.y + rl.y + rr.y) * 0.25f - S.Keel, Mathf.Min(1, 12 * dt));
+        _up = Vector3.Slerp(_up, normal, Mathf.Min(1, 7 * dt)).normalized;
+        Move(next, Quaternion.LookRotation(Vector3.ProjectOnPlane(fwd, _up).normalized, _up) * Quaternion.Euler(_pitch, 0, _roll));
+    }
+
+    // Every step it takes goes through here, so whoever stands on it can be taken along.
+    void Move(Vector3 p, Quaternion r)
+    {
+        _fromPos = Rig.position;
+        _fromRot = Rig.rotation;
+        MovedFrame = Time.frameCount;
+        Rig.SetPositionAndRotation(p, r);
+        Pos = p;
+    }
+
+    // Standing on its deck or its bed (not in a seat): where this frame's step takes a point with it.
+    public bool Carries(Vector3 feet, out Vector3 carried)
+    {
+        carried = feet;
+        if (!Rig || MovedFrame != Time.frameCount) return false;
+        var n = Physics.RaycastNonAlloc(feet + Vector3.up * 0.4f, Vector3.down, Hits, 1.5f, Core.Solid, QueryTriggerInteraction.Ignore);
+        var best = float.MaxValue;
+        var mine = false;
+        for (var i = 0; i < n; i++)
+        {
+            var h = Hits[i];
+            if (h.distance >= best) continue;
+            best = h.distance;
+            mine = h.collider.transform.IsChildOf(Rig);
+        }
+        if (!mine) return false;
+        carried = Rig.position + Rig.rotation * Quaternion.Inverse(_fromRot) * (feet - _fromPos);
+        return true;
+    }
+
+    // ---------------------------------------------------------------- towing
+
+    // A trailer follows the hitch of whatever pulls it, swinging behind like a real one.
+    public void Trail(Vehicle tower, float dt)
+    {
+        if (!Rig || !tower.Rig) return;
+        var hitch = tower.Pos - tower.Forward * (tower.HalfL + 0.5f);
+        var d = Core.Flat(hitch - Pos);
+        if (d.sqrMagnitude < 1e-4f) return;
+        var dir = d.normalized;
+        var next = hitch - dir * (HalfL + 0.3f);
+        next.y = Pos.y;
+        _yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg + (TowEnd < 0 ? 180 : 0);
+        Place(Rig.position, next, _yaw, dt);
+        Tell();
+    }
+
+    void Tell()
+    {
+        if (!Net.Online || Time.time - _sentAt < 0.08f || !(Time.time - _sentAt > 1 || (_sentPos - Rig.position).sqrMagnitude > 0.0004f || Quaternion.Angle(_sentRot, Rig.rotation) > 0.2f)) return;
+        _sentAt = Time.time;
+        _sentPos = Rig.position;
+        _sentRot = Rig.rotation;
+        Net.Pose(this);
+    }
+
+    Vector3 Corner(Vector3 p, float from)
+    {
+        p.y = Ground(p, from, out var y) ? y : Core.TerrainY(p);
+        return p;
+    }
+
+    // Wheels and tracks stop at deep water (unless already in it: then every way out is open).
+    bool Drowns(Vector3 pos, Vector3 next)
+    {
+        if (S.Water) return false;
+        var depth = Core.WaterDepth(next, out _);
+        if (depth <= S.Wade || depth <= Core.WaterDepth(pos, out _)) return false;
+        LastBlock = "water";
+        return true;
+    }
+
+    // The game left many of these wedged into rocks, bushes and each other. Whatever a hull was already touching where
+    // it was found does not stop it until it is clear of the spot: otherwise it could not leave.
+    void Embedded()
+    {
+        _wedged.Clear();
+        _wedgedAt = Pos;
+        var half = new Vector3(HalfW + 0.3f, Mathf.Clamp((Height - 0.55f) * 0.45f, 0.25f, 1.4f), HalfL + 0.3f);
+        foreach (var c in Physics.OverlapBox(Pos + Vector3.up * (Lift + half.y), half, Rot, Core.Solid, QueryTriggerInteraction.Ignore))
+            if (c && !c.transform.IsChildOf(Rig) && c.gameObject.layer != Core.TerrainLayer) _wedged.Add(c.Pointer);
+    }
+
+    // How far above its own bottom the hull meets things: just over the ground or the waterline (a keel is below both).
+    float Lift => !S.Water ? 0.55f : Afloat ? 0.3f - _line : 0.55f + S.Keel;
+
+    // Something solid right ahead of where it is going. Creatures in the way are run down, not a wall.
+    bool Blocked(Vector3 next, float yaw, Vector3 dir)
+    {
+        if (_wedged.Count > 0 && (next - _wedgedAt).sqrMagnitude > (HalfL * 2 + 3) * (HalfL * 2 + 3)) _wedged.Clear();
+        var rot = Quaternion.Euler(0, yaw, 0);
+        var fwd = rot * Vector3.forward;
+        var along = Mathf.Abs(Vector3.Dot(dir, fwd));
+        var reach = along * HalfL + (1 - along) * HalfW;
+        var lift = Lift;
+        var half = new Vector3((along * HalfW + (1 - along) * HalfL) * 0.8f, Mathf.Clamp((Height - lift) * 0.45f, 0.25f, 1.4f), 0.2f);
+        var center = next + Vector3.up * (lift + half.y) + dir * (reach + 0.2f);
+        var n = Physics.OverlapBoxNonAlloc(center, half, Near, Quaternion.LookRotation(dir), Core.Solid | Core.Creatures, QueryTriggerInteraction.Ignore);
+        var blocked = false;
+        for (var i = 0; i < n; i++)
+        {
+            var c = Near[i];
+            if (!c || c.transform.IsChildOf(Rig) || c.gameObject.layer == Core.TerrainLayer || _wedged.Contains(c.Pointer)) continue;
+            if (((1 << c.gameObject.layer) & Core.Creatures) != 0)
+            {
+                var actor = c.GetComponentInParent<VailActor>();
+                if (actor && !Core.Held.Contains(actor.Pointer)) Ram(actor, dir);
+                continue;
+            }
+            if (S.Tracks && Fx.TreeOf(c) is { } tree) { Garage.Fell(tree.position, dir); continue; }
+            // Players (and the loose parts of their bodies) are shoved aside by the hull itself, never a wall.
+            if (Core.IsPlayer(c.transform) || c.name.EndsWith("ArmCollision") || c.name.EndsWith("LegCollision") || c.transform.root.name.Contains("Player")) continue;
+            blocked = true;
+            LastBlock = c.name;
+        }
+        return blocked;
+    }
+
+    void Ram(VailActor actor, Vector3 dir)
+    {
+        var v = Mathf.Abs(Speed) + Push.magnitude;
+        if (v < 2 || _rammed.TryGetValue(actor.Pointer, out var at) && Time.time - at < 0.8f) return;
+        _rammed[actor.Pointer] = Time.time;
+        if (_rammed.Count > 32) _rammed.Clear();
+        Garage.Hurt(actor, v * (S.Tracks ? 14 : 7), dir);
+        Speed *= 0.85f;
+    }
+
+    // Heard from whoever moves it.
+    public void Heard(Vector3 pos, Quaternion rot, float speed, float fuel, float a0, float a1, float a2)
+    {
+        _netPos = pos;
+        _netRot = rot;
+        _netAt = Time.time;
+        Speed = speed;
+        Fuel = fuel;
+        Aux[0] = a0;
+        Aux[1] = a1;
+        Aux[2] = a2;
+    }
+
+    public void Follow(float dt)
+    {
+        if (!Rig || Time.time - _netAt > 1.5f) return;
+        var k = Mathf.Min(1, 14 * dt);
+        var p = Vector3.Lerp(Rig.position, _netPos, k);
+        // A big jump (it was parked far away, or just adopted): no slide across the map.
+        if ((Rig.position - _netPos).sqrMagnitude > 100) p = _netPos;
+        Move(p, Quaternion.Slerp(Rig.rotation, _netRot, k));
+        _up = Rig.up;
+        var yaw = Yaw(Rig.rotation);
+        // Seen from another machine: the helm is over as far as the hull is turning.
+        if (S.Turn > 0 && dt > 0) Steer = Mathf.MoveTowards(Steer, Mathf.Clamp(Mathf.DeltaAngle(_yaw, yaw) / dt / S.Turn * (Speed < 0 ? -1 : 1), -1, 1), 4 * dt);
+        _yaw = yaw;
+        Pos = p;
+        Arm?.Apply();
+    }
+
+    public string Describe() => $"{S.Label} {Id} pos={Pos} fuel={Fuel:0.00} speed={Speed:0.0} afloat={Afloat} seats=[{string.Join(",", Seats)}] adopted={Adopted} block={LastBlock}";
+}
