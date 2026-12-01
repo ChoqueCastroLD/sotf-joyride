@@ -14,7 +14,8 @@ public static class Fx
 {
     static Texture _hand;
     static bool _handSearched;
-    static string _engine, _rpm, _impact, _splash;
+    static string _engine, _rpm, _impact, _splash, _outboard;
+    static Texture _grab;
     static bool _soundsSearched;
     static readonly Dictionary<Vehicle, FMOD.Studio.EventInstance> _engines = new();
     static float _nextSmash;
@@ -25,7 +26,7 @@ public static class Fx
         foreach (var e in _engines.Values) Stop(e);
         _engines.Clear();
         _soundsSearched = false;
-        _engine = _rpm = _impact = _splash = null;
+        _engine = _rpm = _impact = _splash = _outboard = null;
     }
 
     // Root of a pooled forest tree, from one of its trunk colliders.
@@ -37,15 +38,23 @@ public static class Fx
         return t;
     }
 
+    // The game's own icons: a bottle for fuel, an open hand to push, a grabbing hand for a seat or a hitch.
+    public const int Grab = -1;
+
     static Texture Icon(int item)
     {
         if (item > 0) return Sons.Items.Core.ItemDatabaseManager.ItemById(item)?._uiData?._icon;
-        if (!_hand && !_handSearched)
+        if (!_handSearched)
         {
             _handSearched = true;
-            _hand = Resources.FindObjectsOfTypeAll<Texture2D>().FirstOrDefault(t => t.name == "PushHandIcon");
+            foreach (var t in Resources.FindObjectsOfTypeAll<Texture2D>())
+            {
+                if (t.name == "PushHandIcon") _hand = t;
+                else if (t.name == "GrabIcon") _grab = t;
+                if (_hand && _grab) break;
+            }
         }
-        return _hand;
+        return item == Grab && _grab ? _grab : _hand;
     }
 
     // The game's own key prompt, with a word. text null hides it.
@@ -93,9 +102,12 @@ public static class Fx
             }
             var oar = Resources.FindObjectsOfTypeAll<RaftDriverController>().FirstOrDefault(r => r && !string.IsNullOrEmpty(r._oarWaterSplashSfx));
             if (oar) _splash = oar._oarWaterSplashSfx;
+            // The outboard has its own running sound in the game: boats and yachts use it.
+            var motor = Resources.FindObjectsOfTypeAll<BoatEngine>().FirstOrDefault(m => m && !string.IsNullOrEmpty(m._idleEngineEvent));
+            if (motor) _outboard = motor._idleEngineEvent;
         }
         catch (Exception e) { Core.Err(e); }
-        Core.Log($"sounds engine={_engine} rpm={_rpm} impact={_impact} splash={_splash}");
+        Core.Log($"sounds engine={_engine} rpm={_rpm} impact={_impact} splash={_splash} outboard={_outboard}");
     }
 
     static void Shot(string path, Vector3 at, float volume = 1, float pitch = 1)
@@ -157,8 +169,9 @@ public static class Fx
                 if (!has)
                 {
                     Sounds();
-                    if (string.IsNullOrEmpty(_engine) || !Studio(out var fm)) continue;
-                    e = fm.GetEvent(_engine);
+                    var path = v.S.Water && !string.IsNullOrEmpty(_outboard) ? _outboard : _engine;
+                    if (string.IsNullOrEmpty(path) || !Studio(out var fm)) continue;
+                    e = fm.GetEvent(path);
                     if (!e.isValid()) continue;
                     e.start();
                     _engines[v] = e;
@@ -168,7 +181,11 @@ public static class Fx
                 e.set3DAttributes(FMODUnity.RuntimeUtils.To3DAttributes(v.Pos + Vector3.up));
                 if (!string.IsNullOrEmpty(_rpm)) e.setParameterByName(_rpm, k, false);
                 // A big diesel sounds lower than a cart.
-                e.setPitch((v.S.Tracks ? 0.45f : v.S.Kind == Kind.Yacht ? 0.5f : v.S.Water ? 0.75f : 1) * (0.8f + 0.5f * k));
+                // Working the arm loads the engine; the last drops of fuel make it stumble.
+                var load = v.Arm != null && Time.time - v.Arm.WorkedAt < 0.3f ? 0.35f : 0;
+                var cough = v.Fuel < 0.04f ? Mathf.PerlinNoise(Time.time * 9, v.Id) * 0.3f - 0.15f : 0;
+                var outboard = v.S.Water && !string.IsNullOrEmpty(_outboard);
+                e.setPitch((v.S.Tracks ? 0.45f : outboard ? v.S.Kind == Kind.Yacht ? 0.7f : 1 : 1) * (0.8f + 0.5f * Mathf.Max(k, load)) + cough);
                 e.setVolume(v.S.Tracks || v.S.Kind == Kind.Yacht ? 1.4f : 1);
             }
             catch (Exception x) { Core.Err(x); }

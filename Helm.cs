@@ -99,7 +99,7 @@ public sealed class Helm
     static Mesh _wheelMesh;
     static Material _wheelMat;
     public static Vector3 WheelsAt = new(1.78f, 5.88f, -7.6f);
-    public static float WheelRadius = 0.44f, WheelSweep = 75;
+    public static float WheelRadius = 0.44f, WheelSweep = 75, HandSweep = 18;
 
     void Wheels()
     {
@@ -245,8 +245,10 @@ public sealed class Helm
                 var turn = Quaternion.AngleAxis(_wheelTurn, Vector3.forward);
                 if (_wheelL) _wheelL.localRotation = turn;
                 if (_wheelR) _wheelR.localRotation = turn;
-                _left.localPosition = WheelAt + turn * new Vector3(-WheelGrip, 0.1f, 0);
-                _right.localPosition = WheelAt + turn * new Vector3(WheelGrip, 0.1f, 0);
+                // (Only as far as an arm reaches: past that the rim slides through the hands, as it does at a real wheel.)
+                var reach = Quaternion.AngleAxis(Mathf.Clamp(_wheelTurn, -HandSweep, HandSweep), Vector3.forward);
+                _left.localPosition = WheelAt + reach * new Vector3(-WheelGrip, 0.1f, 0);
+                _right.localPosition = WheelAt + reach * new Vector3(WheelGrip, 0.1f, 0);
                 _elbowL.localPosition = new Vector3(-0.5f, 1.05f, -0.1f);
                 _elbowR.localPosition = new Vector3(0.5f, 1.05f, -0.1f);
                 break;

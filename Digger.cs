@@ -28,6 +28,8 @@ public sealed class Digger
 
     readonly List<Ram> _rams = new();
     public static bool Rams = true;
+    // When the arm last moved (the engine note rises under the load).
+    public float WorkedAt = -10;
 
     void AddRam(Transform foot, Transform onto)
     {
@@ -178,6 +180,7 @@ public sealed class Digger
         var a = _v.Aux;
         var busy = Mathf.Abs(swing) > 0.05f || Mathf.Abs(boom) > 0.05f || Mathf.Abs(curl) > 0.05f;
         if (!busy) return;
+        WorkedAt = Time.time;
         a[0] = Mathf.Repeat(a[0] + swing * 38 * dt + 180, 360) - 180;
         a[1] = Mathf.Clamp(a[1] + boom * 22 * dt, BoomMin, BoomMax);
         a[2] = Mathf.Clamp(a[2] + curl * 40 * dt, ArmMin, ArmMax);

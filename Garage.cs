@@ -205,7 +205,7 @@ public static class Garage
                 {
                     if (v.Seats[i] != 0) continue;
                     var text = i > 0 || v.S.Kind == Kind.Trailer ? "Ride" : !v.S.Engine ? "Paddle" : v.Fuel > 0 ? "Drive" : "Drive (no fuel)";
-                    Try(Act.Seat, i, v.SeatPos(i) + Vector3.up * 0.75f, text, 0);
+                    Try(Act.Seat, i, v.SeatPos(i) + Vector3.up * 0.75f, text, Fx.Grab);
                 }
                 var up = Vector3.up * Mathf.Min(1.1f, v.Height * 0.6f + 0.2f);
                 if (v.S.Engine && v.Fuel < 0.99f && LocalPlayer.Inventory.AmountOf(FuelItem, true, false) > 0)
@@ -213,8 +213,8 @@ public static class Garage
                 if (v.S.Kind == Kind.Trailer)
                 {
                     // Hitched to whatever stands at one of its ends.
-                    if (v.Tower != null) Try(Act.Unhitch, 0, v.Pos + v.Forward * (v.TowEnd * v.HalfL) + up, "Unhitch", 0);
-                    else if (Puller(v, out var end) != null) Try(Act.Hitch, 0, v.Pos + v.Forward * (end * v.HalfL) + up, "Hitch", 0);
+                    if (v.Tower != null) Try(Act.Unhitch, 0, v.Pos + v.Forward * (v.TowEnd * v.HalfL) + up, "Unhitch", Fx.Grab);
+                    else if (Puller(v, out var end) != null) Try(Act.Hitch, 0, v.Pos + v.Forward * (end * v.HalfL) + up, "Hitch", Fx.Grab);
                 }
                 if (!v.HasRiders && v.S.Kind != Kind.Yacht && v.Tower == null)
                 {

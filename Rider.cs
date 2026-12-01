@@ -18,6 +18,7 @@ public static class Rider
     static readonly List<(Collider mine, Collider its)> _ignored = new();
     static string _pose;
     static bool _standing;
+    static Vector3 _cameFrom;
     static int _layer = -1;
 
     public static bool Seated => V != null;
@@ -30,6 +31,7 @@ public static class Rider
         Seat = seat;
         ArmMode = false;
         _satAt = Time.time;
+        _cameFrom = LocalPlayer.Transform.position;
         if (!_body && LocalPlayer.FpCharacter) _body = LocalPlayer.FpCharacter.GetComponent<Rigidbody>();
         // The player's own body must not fight the hull it sits in (its colliders are looked up fresh: the model may have streamed in since).
         v.Refresh();
@@ -186,6 +188,9 @@ public static class Rider
         }
         if (v == null || !v.Rig || !LocalPlayer.Transform) return;
         var seat = v.SeatPos(Seat);
+        // Climbing in takes a moment: a short glide from where they stood, not a jump cut.
+        var into = Mathf.SmoothStep(0, 1, (Time.time - _satAt) / 0.35f);
+        if (into < 1) seat = Vector3.Lerp(_cameFrom, seat, into) + Vector3.up * (Mathf.Sin(into * Mathf.PI) * 0.25f);
         if (_standing)
         {
             // On their own feet: held to the spot, but the deck carries their weight.

@@ -414,7 +414,13 @@ public sealed class Vehicle
             mine = h.collider.transform.IsChildOf(Rig);
         }
         if (!mine) return false;
-        carried = Rig.position + Rig.rotation * Quaternion.Inverse(_fromRot) * (feet - _fromPos);
+        // Taken along with how the hull moved and turned on the map. Its rocking on the swell is left to their own feet:
+        // following every tilt made them creep across the deck.
+        var turned = Quaternion.Euler(0, Mathf.DeltaAngle(Yaw(_fromRot), Yaw(Rig.rotation)), 0);
+        var from = new Vector3(_fromPos.x, 0, _fromPos.z);
+        var to = new Vector3(Rig.position.x, 0, Rig.position.z);
+        var flat = to + turned * (new Vector3(feet.x, 0, feet.z) - from);
+        carried = new Vector3(flat.x, feet.y + (Rig.position.y - _fromPos.y), flat.z);
         return true;
     }
 
