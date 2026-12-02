@@ -74,8 +74,11 @@ public static class Core
         Rider.Reset();
         Crew.Clear();
         Garage.Close();
+        Motors.Clear();
+        Dirt.Clear();
         Fx.Clear();
         Hud.Clear();
+        Legend.Clear();
         Held.Clear();
     }
 
@@ -90,6 +93,7 @@ public static class Core
         if (Time.time >= _nextPlayers) RefreshPlayers();
         Garage.Tick();
         Rider.Tick();
+        Motors.Tick();
         if (Host) Crew.Tick();
     }
 
@@ -99,6 +103,7 @@ public static class Core
         Garage.Late();
         Rider.Late();
         Hud.Tick();
+        Legend.Tick();
         if (Host) Crew.Late();
     }
 

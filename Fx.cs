@@ -39,11 +39,12 @@ public static class Fx
     }
 
     // The game's own icons: a bottle for fuel, an open hand to push, a grabbing hand for a seat or a hitch.
-    public const int Grab = -1;
+    public const int Grab = -1, MotorIcon = -2;
 
     static Texture Icon(int item)
     {
         if (item > 0) return Sons.Items.Core.ItemDatabaseManager.ItemById(item)?._uiData?._icon;
+        if (item == MotorIcon && Legend.Icon("motor") is { } motor) return motor;
         if (!_handSearched)
         {
             _handSearched = true;
@@ -143,6 +144,10 @@ public static class Fx
     public static void Shove(Vehicle v) { Sounds(); Shot(v.S.Water && v.Afloat ? _splash : _impact, v.Pos + Vector3.up * 0.5f, 0.5f, 1.3f); }
     public static void Door(Vehicle v) { Sounds(); Shot(v.S.Water ? _splash : _impact, v.Pos + Vector3.up, 0.35f, 1.6f); }
     public static void Click(Vehicle v) { Sounds(); Shot(_impact, v.Pos + Vector3.up * 2, 0.3f, 2); }
+    // A motor lifted or set down: a dull knock of metal.
+    public static void Lift(Vector3 at) { Sounds(); Shot(_impact, at, 0.45f, 0.8f); }
+    // The arm comes up hard against something: a heavy metal knock where it touched.
+    public static void Clunk(Vehicle v, Vector3 at) { Sounds(); Shot(_impact, at, 0.8f, 0.55f); }
     public static void Pour(Vehicle v) { Sounds(); Shot(_splash, v.Pos + Vector3.up, 0.7f, 1.5f); }
     public static void Paddle(Vehicle v) { Sounds(); Shot(_splash, v.Pos, 0.6f, UnityEngine.Random.Range(0.9f, 1.1f)); }
 

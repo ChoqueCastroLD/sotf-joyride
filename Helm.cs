@@ -33,7 +33,7 @@ public sealed class Helm
         _right = Grip("Right");
         _elbowL = Grip("ElbowLeft");
         _elbowR = Grip("ElbowRight");
-        if (v.S.Kind == Kind.OldBoat) Outboard();
+        if (v.S.Kind == Kind.OldBoat) Outboard(v.Motor != 0);
         if (v.S.Kind == Kind.Yacht) Wheels();
         Place();
     }
@@ -45,9 +45,34 @@ public sealed class Helm
         return t;
     }
 
-    // The outboard a certain cannibal swings around is a real model in the game: one for each boat.
-    void Outboard()
+    // The outboard a certain cannibal swings around is a real model in the game. A boat shows one only once a motor is
+    // fitted to it.
+    public void Outboard(bool on)
     {
+        if (!on)
+        {
+            if (_motor) Object.Destroy(_motor.gameObject);
+            _motor = null;
+            _prop = null;
+            RebuildPanel();
+            return;
+        }
+        if (_motor) return;
+        var body = EngineModel(null, out _prop);
+        if (!body) return;
+        _motor = new GameObject("JoyrideOutboard").transform;
+        _motor.SetParent(_v.Rig, false);
+        _motor.localPosition = MotorAt;
+        body.SetParent(_motor, false);
+        body.localPosition = MotorOffset;
+        body.localRotation = Quaternion.Euler(MotorTilt);
+        RebuildPanel();
+    }
+
+    // The game's motor, body and propeller, as a model of its own (null when the game has none loaded).
+    public static Transform EngineModel(Transform parent, out Transform prop)
+    {
+        prop = null;
         if (!_engineSearched)
         {
             _engineSearched = true;
@@ -56,37 +81,35 @@ public sealed class Helm
                 foreach (var e in Resources.FindObjectsOfTypeAll<BoatEngine>())
                 {
                     if (!e) continue;
-                    Transform engine = null, prop = null;
+                    Transform engine = null, leg = null;
                     foreach (var mf in e.GetComponentsInChildren<MeshFilter>(true))
                     {
                         if (!mf.sharedMesh) continue;
                         if (mf.name == "BoatEngine") { _engineMesh = mf.sharedMesh; _engineMat = mf.GetComponent<MeshRenderer>()?.sharedMaterial; engine = mf.transform; }
-                        else if (mf.name == "boatEnginePropellor") { _propMesh = mf.sharedMesh; prop = mf.transform; }
+                        else if (mf.name == "boatEnginePropellor") { _propMesh = mf.sharedMesh; leg = mf.transform; }
                     }
                     // Where the propeller sits on the leg, as the game's own model has it.
-                    if (engine && prop) { _propAt = engine.InverseTransformPoint(prop.position); _propRot = Quaternion.Inverse(engine.rotation) * prop.rotation; }
+                    if (engine && leg) { _propAt = engine.InverseTransformPoint(leg.position); _propRot = Quaternion.Inverse(engine.rotation) * leg.rotation; }
                     if (_engineMesh) break;
                 }
             }
             catch (Exception e) { Core.Err(e); }
         }
-        if (!_engineMesh || !_engineMat) return;
-        _motor = new GameObject("JoyrideOutboard").transform;
-        _motor.SetParent(_v.Rig, false);
-        _motor.localPosition = MotorAt;
+        if (!_engineMesh || !_engineMat) return null;
+        var root = new GameObject("JoyrideMotorModel").transform;
+        if (parent) root.SetParent(parent, false);
         var body = new GameObject("Engine");
-        body.transform.SetParent(_motor, false);
-        body.transform.localPosition = MotorOffset;
-        body.transform.localRotation = Quaternion.Euler(MotorTilt);
+        body.transform.SetParent(root, false);
         body.AddComponent<MeshFilter>().sharedMesh = _engineMesh;
         body.AddComponent<MeshRenderer>().sharedMaterial = _engineMat;
-        if (!_propMesh) return;
-        _prop = new GameObject("Propeller").transform;
-        _prop.SetParent(body.transform, false);
-        _prop.localPosition = _propAt;
-        _prop.localRotation = _propRot;
-        _prop.gameObject.AddComponent<MeshFilter>().sharedMesh = _propMesh;
-        _prop.gameObject.AddComponent<MeshRenderer>().sharedMaterial = _engineMat;
+        if (!_propMesh) return root;
+        prop = new GameObject("Propeller").transform;
+        prop.SetParent(body.transform, false);
+        prop.localPosition = _propAt;
+        prop.localRotation = _propRot;
+        prop.gameObject.AddComponent<MeshFilter>().sharedMesh = _propMesh;
+        prop.gameObject.AddComponent<MeshRenderer>().sharedMaterial = _engineMat;
+        return root;
     }
 
     // ---------------------------------------------------------------- the yacht's wheels
@@ -254,7 +277,7 @@ public sealed class Helm
                 break;
             case Kind.OldBoat:
                 // The right hand on the tiller behind, the left on the gunwale.
-                _swing = Mathf.Lerp(_swing, steer * 28, Mathf.Min(1, 8 * Time.deltaTime));
+                _swing = Mathf.Lerp(_swing, -steer * 28, Mathf.Min(1, 8 * Time.deltaTime));
                 if (_motor) _motor.localRotation = Quaternion.Euler(0, _swing, 0);
                 if (_prop && Mathf.Abs(_v.Speed) > 0.05f)
                 {
@@ -278,9 +301,56 @@ public sealed class Helm
     public static float WheelGrip = 0.3f;
 
     // Every frame while someone drives (cheap: a handful of local positions).
+    // ---------------------------------------------------------------- the screens
+
+    Panel _panel;
+    Vector3 _aux;
+    float _auxAt = -10;
+    // Where the screens sit (tuned against the models): the cab monitor in the driver's frame, the tiller gauge on the motor.
+    public static Vector3 CabPanelAt = new(0.3f, 1.06f, 0.62f), CabEye = new(0, 1.2f, 0.1f);
+    public static Vector2 CabPanelSize = new(0.22f, 0.11f), BoatPanelSize = new(0.12f, 0.05f);
+    public static Vector3 BoatPanelAt = new(0.12f, 0.2f, 0.32f), BoatPanelTilt = new(65, 0, 0);
+
+    public void RebuildPanel()
+    {
+        _panel?.Destroy();
+        _panel = null;
+    }
+
+    void Screens()
+    {
+        if (_panel != null && !_panel.Transform) _panel = null;
+        if (_panel == null)
+        {
+            if (_v.S.Kind == Kind.Excavator)
+            {
+                var cab = _v.Arm?.Cab;
+                if (!cab) return;
+                var seat = _v.Arm.SeatPos;
+                var rot = _v.Arm.SeatRot;
+                var at = seat + rot * CabPanelAt;
+                var eye = seat + rot * CabEye;
+                var face = Quaternion.LookRotation(at - eye, rot * Vector3.up);
+                var ls = cab.lossyScale;
+                _panel = new Panel(_v, cab, cab.InverseTransformPoint(at), Quaternion.Inverse(cab.rotation) * face,
+                    new Vector2(CabPanelSize.x / Mathf.Abs(ls.x), CabPanelSize.y / Mathf.Abs(ls.y)), 128, 64);
+            }
+            else if (_motor)
+                _panel = new Panel(_v, _motor, BoatPanelAt, Quaternion.Euler(BoatPanelTilt), BoatPanelSize, 96, 40);
+            else return;
+        }
+        // The arm is being worked (seen here, whoever works it): the screen shows it.
+        var a = new Vector3(_v.Aux[0], _v.Aux[1], _v.Aux[2]);
+        if ((a - _aux).sqrMagnitude > 0.01f) { _aux = a; _auxAt = Time.time; }
+        var local = Rider.Driving(_v);
+        var arm = local ? Rider.ArmMode : Time.time - _auxAt < 2;
+        _panel.Tick(_v.Seats[0] != 0 && _v.Fuel >= 0, arm);
+    }
+
     public void Tick()
     {
         if (!_root) return;
+        Screens();
         if (_wheelL && Time.time >= _nextFused) HideFused();
         // (A boat under way with nobody at the tiller still turns its propeller.)
         if (_driver == 0) { if (_prop && Mathf.Abs(_v.Speed) > 0.05f || _wheelL && Mathf.Abs(_wheelTurn) > 0.5f) Place(); return; }
@@ -346,6 +416,13 @@ public sealed class Helm
     }
 
     public static bool LeftOnBoat;
+
+    public void Destroy()
+    {
+        Release();
+        _panel?.Destroy();
+        _panel = null;
+    }
 
     public void Release()
     {

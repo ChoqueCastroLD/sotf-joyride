@@ -9,10 +9,15 @@ namespace Joyride;
 public class Data
 {
     // 2: a trailer's rig points along its drawbar (it used to point out of its back).
-    public int Version = 2;
+    // 3: boats need a motor fitted (boats used before keep theirs); motors that left their spot.
+    public int Version = 3;
     public List<int> Ids = new();
     // Per vehicle: rig position 3, rotation 4, prop offset 3 + 4, half length, half width, height, fuel, arm 3.
     public List<float[]> Vehicles = new();
+    // Per motor that left its spot: its id, the boat it is on (0: none), and position 3, rotation 4, where it came from 3.
+    public List<int> MotorIds = new();
+    public List<int> MotorBoats = new();
+    public List<float[]> Motors = new();
 }
 
 // Every vehicle of the island: found once when the world loads, adopted when first used, saved by the host.
@@ -45,7 +50,7 @@ public static class Garage
     {
         foreach (var v in Adopted)
         {
-            v.Helm?.Release();
+            v.Helm?.Destroy();
             foreach (var go in v.PutAway) if (go) go.SetActive(true);
             if (v.Rig) UnityEngine.Object.Destroy(v.Rig.gameObject);
         }
@@ -82,9 +87,10 @@ public static class Garage
         var n = t.name;
         var cut = n.IndexOf(" (", StringComparison.Ordinal);
         if (cut > 0) n = n.Substring(0, cut);
+        if (n == "BoatEngine") { Motors.Found(t); return; }
         foreach (var s in Spec.All)
         {
-            if (Array.IndexOf(s.Names, n) < 0) continue;
+            if (s.Off || Array.IndexOf(s.Names, n) < 0) continue;
             if (s.Streamed && !t.GetComponent<Endnight.Rendering.AssetReferenceRenderable>()) return;
             var anchor = s.Anchor != null ? t.Find(s.Anchor) : t;
             // Under the sea (the sunken yacht) or a toy-sized copy: not something to drive.
@@ -93,6 +99,7 @@ public static class Garage
             var id = ((int)s.Kind * 73856093) ^ (Mathf.RoundToInt(p.x) * 19349663) ^ (Mathf.RoundToInt(p.z) * 83492791);
             if (ById.ContainsKey(id)) return;
             var v = new Vehicle(id, s, t, p);
+            v.Motor = Motors.On(id);
             All.Add(v);
             ById[id] = v;
             return;
@@ -130,17 +137,15 @@ public static class Garage
         Fx.Engines();
         if (Time.time >= _nextSlow) Slow();
         if (Time.time >= _nextFocus) Focus();
-        // About to pour: the gauge shows what is in the tank.
-        if (_fuelFocus != null) Hud.Show(_fuelFocus);
-        if (_focus.V != null && !Rider.Seated && LocalPlayer.IsInWorld && Sons.Input.InputSystem.InputMapping.@default.Take.WasPressedThisFrame()) Use(_focus);
+        if (_focus.Act != Act.None && !Rider.Seated && LocalPlayer.IsInWorld && Sons.Input.InputSystem.InputMapping.@default.Take.WasPressedThisFrame()) Use(_focus);
     }
 
     // (Tests press the key this way.)
-    public static string FocusText => _focus.V != null ? _focus.Text : null;
+    public static string FocusText => _focus.Act != Act.None ? _focus.Text : null;
 
     public static void UseFocus()
     {
-        if (_focus.V != null && !Rider.Seated) Use(_focus);
+        if (_focus.Act != Act.None && !Rider.Seated) Use(_focus);
     }
 
     public static void Late() { }
@@ -149,6 +154,7 @@ public static class Garage
     static void Slow()
     {
         _nextSlow = Time.time + 2;
+        Motors.Slow();
         foreach (var v in Adopted)
         {
             if (!v.Rig) continue;
@@ -168,7 +174,7 @@ public static class Garage
 
     // ---------------------------------------------------------------- the prompt
 
-    enum Act : byte { None, Seat, Fuel, Push, Hitch, Unhitch }
+    enum Act : byte { None, Seat, Fuel, Push, Hitch, Unhitch, Motor }
 
     struct Option
     {
@@ -178,6 +184,7 @@ public static class Garage
         public Vector3 At;
         public string Text;
         public int Icon;
+        public Action Do;
     }
 
     static Option _focus;
@@ -194,7 +201,19 @@ public static class Garage
             var eye = LocalPlayer.MainCamTr.position;
             var look = LocalPlayer.MainCamTr.forward;
             var score = 0.82f;
-            foreach (var v in All)
+            void Offer(Vector3 at, string text, Action act)
+            {
+                var to = at - eye;
+                var d = to.magnitude;
+                if (d > 3.2f || d < 0.05f) return;
+                var s = Vector3.Dot(to / d, look);
+                if (s <= score) return;
+                score = s;
+                best = new Option { Act = Act.Motor, At = at, Text = text, Icon = Fx.MotorIcon, Do = act };
+            }
+            Motors.Prompts(eye, Offer);
+            // With a motor in both arms there is nothing else to do with a vehicle.
+            if (!Motors.Carrying) foreach (var v in All)
             {
                 if ((v.Pos - eye).sqrMagnitude > 14 * 14 + v.HalfL * v.HalfL * 4 || !v.Loaded || !v.Ready) continue;
                 void Try(Act act, int seat, Vector3 at, string text, int icon)
@@ -210,12 +229,14 @@ public static class Garage
                 for (var i = 0; i < v.Seats.Length; i++)
                 {
                     if (v.Seats[i] != 0) continue;
-                    var text = i > 0 || v.S.Kind == Kind.Trailer ? "Ride" : !v.S.Engine ? "Paddle" : v.Fuel > 0 ? "Drive" : "Drive (no fuel)";
+                    // A boat with no motor has nothing to steer with: its stern says so (see Motors.Prompts).
+                    if (i == 0 && !v.Runs) continue;
+                    var text = i > 0 || v.S.Kind == Kind.Trailer ? Lang.T(Lang.Ride) : !v.S.Engine ? Lang.T(Lang.Paddle) : v.Fuel > 0 ? Lang.T(Lang.Drive) : $"{Lang.T(Lang.Drive)} ({Lang.T(Lang.NoFuel)})";
                     Try(Act.Seat, i, v.SeatPos(i) + Vector3.up * 0.75f, text, Fx.Grab);
                 }
                 var up = Vector3.up * Mathf.Min(1.1f, v.Height * 0.6f + 0.2f);
                 if (v.S.Engine && v.Fuel < 0.99f && LocalPlayer.Inventory.AmountOf(FuelItem, true, false) > 0)
-                    Try(Act.Fuel, 0, v.Pos + v.Rot * new Vector3(v.HalfW * 0.9f, 0, -v.HalfL * 0.55f) + up, $"Add fuel ({Mathf.RoundToInt(v.Fuel * 100)}%)", FuelItem);
+                    Try(Act.Fuel, 0, v.Pos + v.Rot * new Vector3(v.HalfW * 0.9f, 0, -v.HalfL * 0.55f) + up, $"{Lang.T(Lang.AddFuel)} ({Mathf.RoundToInt(v.Fuel * 100)}%)", FuelItem);
                 if (v.S.Kind == Kind.Trailer)
                 {
                     // Hitched to whatever stands at one of its ends.
@@ -226,17 +247,23 @@ public static class Garage
                 {
                     // Pushed from whichever end you stand at.
                     var end = Vector3.Dot(eye - v.Pos, v.Forward) > 0 ? 1 : -1;
-                    Try(Act.Push, 0, v.Pos + v.Forward * (end * v.HalfL * 0.95f) + up * 0.8f, "Push", 0);
+                    Try(Act.Push, 0, v.Pos + v.Forward * (end * v.HalfL * 0.95f) + up * 0.8f, Lang.T(Lang.Push), 0);
                 }
             }
         }
         _focus = best;
-        Fx.Prompt(ref _ui, best.At, best.Icon, best.V != null ? best.Text : null);
+        Fx.Prompt(ref _ui, best.At, best.Icon, best.Act != Act.None ? best.Text : null);
         _fuelFocus = best.Act == Act.Fuel ? best.V : null;
     }
 
     static void Use(Option o)
     {
+        if (o.Act == Act.Motor)
+        {
+            o.Do?.Invoke();
+            _nextFocus = 0;
+            return;
+        }
         var v = o.V;
         if (!v.Adopt()) return;
         Net.Adopt(v);
@@ -313,6 +340,7 @@ public static class Garage
     public static void Grant(Vehicle v, int seat, ulong who)
     {
         if (who == 0 || !v.Adopted) return;
+        if (seat == 0 && !v.Runs) return;
         if (seat >= 0 && seat < v.Seats.Length && v.Seats[seat] != 0 && v.Seats[seat] != who)
         {
             // A companion gives the seat up to a player.
@@ -387,6 +415,7 @@ public static class Garage
             d.Ids.Add(v.Id);
             d.Vehicles.Add(new[] { p.x, p.y, p.z, q.x, q.y, q.z, q.w, op.x, op.y, op.z, oq.x, oq.y, oq.z, oq.w, v.HalfL, v.HalfW, v.Height, v.Fuel, v.Aux[0], v.Aux[1], v.Aux[2] });
         }
+        Motors.Save(d);
         return d;
     }
 
@@ -423,16 +452,20 @@ public static class Garage
                 v.Aux[0] = f[18];
                 v.Aux[1] = f[19];
                 v.Aux[2] = f[20];
+                // Boats from before motors had to be fitted keep the one they had.
+                if (d.Version < 3 && v.S.Kind == Kind.OldBoat) Motors.Spare(v);
                 n++;
             }
             catch (Exception e) { Core.Err(e); }
         }
-        Core.Log($"save: {n} vehicles put back where they were left");
+        try { Motors.Load(d); }
+        catch (Exception e) { Core.Err(e); }
+        Core.Log($"save: {n} vehicles put back where they were left; " + Motors.Status());
     }
 
     // ---------------------------------------------------------------- debug
 
-    public static string Status() => $"{All.Count} vehicles, {Adopted.Count} adopted\n" + string.Join("\n", Adopted.Select(v => v.Describe()));
+    public static string Status() => $"{All.Count} vehicles, {Adopted.Count} adopted; {Motors.Status()}\n" + string.Join("\n", Adopted.Select(v => v.Describe()));
 
     public static void DebugGoto(string kind)
     {

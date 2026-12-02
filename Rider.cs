@@ -20,6 +20,8 @@ public static class Rider
     static bool _standing;
     static Vector3 _cameFrom;
     static int _layer = -1;
+    static bool _held;
+    static RigidbodyInterpolation _interp;
 
     public static bool Seated => V != null;
     public static bool Driving(Vehicle v) => V == v && Seat == 0;
@@ -51,6 +53,7 @@ public static class Rider
         if (seat == 0 && v.S.Speed > 0) LocalPlayer.Inventory.StashHeldItems(false, true);
         Pose(v.S.Pose(seat));
         Face(v.SeatRot(seat) * Vector3.forward);
+        if (!_standing) Hold(true);
         Fx.Door(v);
     }
 
@@ -92,6 +95,7 @@ public static class Rider
         ArmMode = false;
         foreach (var (mine, its) in _ignored) if (mine && its) Physics.IgnoreCollision(mine, its, false);
         _ignored.Clear();
+        Hold(false);
         Pose(null);
         if (seat == 0 && v.Rig)
         {
@@ -106,9 +110,42 @@ public static class Rider
         Fx.Door(v);
     }
 
+    // Sat down, the body is the seat's, not the physics': without gravity, a kinematic body and no smoothing between
+    // physics steps, it cannot drop a little every step and be put back every frame (the camera shook and sank).
+    static void Hold(bool on)
+    {
+        if (on == _held) return;
+        _held = on;
+        try
+        {
+            var fp = LocalPlayer.FpCharacter;
+            if (fp)
+            {
+                fp.SetDisabledGravity(on);
+                fp.fallShakeBlock = on;
+            }
+            if (!_body) return;
+            if (on)
+            {
+                _interp = _body.interpolation;
+                _body.velocity = Vector3.zero;
+                _body.isKinematic = true;
+                _body.interpolation = RigidbodyInterpolation.None;
+            }
+            else
+            {
+                _body.isKinematic = false;
+                _body.interpolation = _interp;
+                _body.velocity = Vector3.zero;
+            }
+        }
+        catch (Exception e) { Core.Err(e); }
+    }
+
     // Leaving the world: nothing to put back.
     public static void Reset()
     {
+        _held = false;
         V = null;
         Seat = -1;
         _ignored.Clear();
@@ -148,7 +185,7 @@ public static class Rider
         var curl = Auto?.curl ?? (free ? (map.PrimaryAction.IsPressed() ? 1 : 0) - (map.SecondaryAction.IsPressed() ? 1 : 0) : 0);
         if (v.Arm != null)
         {
-            if (free && map.Reload.WasPressedThisFrame()) { ArmMode = !ArmMode; Fx.Click(v); }
+            if (free && map.Reload.WasPressedThisFrame()) { ArmMode = !ArmMode; Fx.Click(v); Legend.Pulse(); }
             if (ArmMode)
             {
                 // The sticks work the arm; the tracks stand still.
@@ -201,11 +238,13 @@ public static class Rider
         }
         else
         {
+            // (The game may hand the body back to physics: taken again.)
+            if (_body && !_body.isKinematic) { _held = false; Hold(true); }
             LocalPlayer.Transform.position = seat;
-            if (_body) _body.velocity = Vector3.zero;
+            if (_body) _body.position = seat;
         }
-        // Anyone aboard something with a tank sees its gauge.
-        if (v.S.Engine) Hud.Show(v);
+        // The controls that apply, on screen (the fuel is on the machine itself).
+        Legend.Show();
         // The sitting poses live on the game's full-body layer, which is off unless something holds it on.
         var an = LocalPlayer.Animator;
         if (an && _pose != null && _layer >= 0 && an.GetLayerWeight(_layer) < 0.99f) an.SetLayerWeight(_layer, 1);

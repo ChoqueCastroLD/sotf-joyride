@@ -28,6 +28,9 @@ public sealed class Vehicle
     public bool Afloat;
     public Digger Arm;
     public Helm Helm;
+    // The motor fitted to a boat (0: none, and a boat without one does not run).
+    public int Motor;
+    public bool Runs => S.Kind != Kind.OldBoat || Motor != 0;
     public Running Gear;
     // How hard the helm is over, -1..1 (for the hands, the tiller and the outboard).
     public float Steer;
@@ -47,7 +50,9 @@ public sealed class Vehicle
     Vector3 _up = Vector3.up;
     Vector3 _netPos, _fromPos, _wedgedAt;
     Quaternion _netRot, _fromRot;
-    float _netAt = -10, _sentAt = -10, _bob, _yaw, _depth, _line, _roll, _pitch;
+    public static float Planing = 0.22f;
+    Crest.SampleHeightHelper _bowWave;
+    float _netAt = -10, _sentAt = -10, _bob, _yaw, _yawBefore, _depth, _line, _roll, _pitch;
     Vector3 _sentPos;
     Quaternion _sentRot;
     Collider[] _cols;
@@ -302,7 +307,7 @@ public sealed class Vehicle
         // A hull sitting on the bottom in the shallows can still crawl off it; high and dry it cannot move itself.
         var aground = S.Water && !Afloat;
         // (A yacht has the power to drag its keel off a beach; a small boat has to be pushed.)
-        var canDrive = S.Speed > 0 && (!S.Engine || Fuel > 0) && (!aground || _depth > 0.12f || S.Kind == Kind.Yacht);
+        var canDrive = S.Speed > 0 && Runs && (!S.Engine || Fuel > 0) && (!aground || _depth > 0.12f || S.Kind == Kind.Yacht);
         var target = !canDrive || brake ? 0 : aground ? throttle * S.Crawl : throttle >= 0 ? throttle * S.Speed : throttle * S.Reverse;
         var slowing = Mathf.Abs(target) < Mathf.Abs(Speed) || target * Speed < 0;
         // A hull afloat carries its way; wheels and tracks pull up quickly; a keel in the sand stops dead.
@@ -311,7 +316,7 @@ public sealed class Vehicle
         Speed = Mathf.MoveTowards(Speed, target, rate * dt);
         if (S.Engine && canDrive && !brake && Mathf.Abs(throttle) > 0.05f) Fuel = Mathf.Max(0, Fuel - Mathf.Abs(throttle) * dt / S.Tank);
         Steer = Mathf.MoveTowards(Steer, steer, 4 * dt);
-        var yaw = _yaw;
+        var yaw = _yawBefore = _yaw;
         // Wheels and rudders only bite with way on (backwards they steer the other way); tracks turn on the spot.
         var grip = S.Tracks ? canDrive ? 1 : 0 : Mathf.Clamp(Speed / 2.5f, -1, 1);
         // (The helm takes a moment to come over: no twitching.)
@@ -328,6 +333,16 @@ public sealed class Vehicle
         Push = Vector3.MoveTowards(Push, Vector3.zero, 2.2f * dt);
         var pos = Rig.position;
         var next = pos + move;
+        if (Arm != null && (move.sqrMagnitude > 1e-9f || Mathf.Abs(Mathf.DeltaAngle(_yawBefore, yaw)) > 1e-3f) && Arm.Blocks(move, Mathf.DeltaAngle(_yawBefore, yaw)))
+        {
+            // The arm is out against something: the tracks stop (and do not turn into it).
+            yaw = _yaw = _yawBefore;
+            Speed = 0;
+            Push = Vector3.zero;
+            move = Vector3.zero;
+            next = pos;
+            LastBlock = "arm: " + Arm.BlockedBy;
+        }
         if (move.sqrMagnitude > 1e-9f && (Blocked(next, yaw, move.normalized) || Drowns(pos, next)))
         {
             if (Mathf.Abs(Speed) > 2) Fx.Bump(this);
@@ -361,12 +376,25 @@ public sealed class Vehicle
                     _wave ??= new Crest.SampleHeightHelper();
                     _wave.Init(next, Mathf.Max(1.5f, HalfW * 2.5f), false, null);
                     // (Lakes have no swell: the sea's answer is far from their surface and is ignored.)
-                    if (_wave.Sample(out float h, out Vector3 n) && Mathf.Abs(h - surface) < 2.5f) { surface = h; swell = Vector3.Slerp(Vector3.up, n, S.Kind == Kind.Yacht ? 0.35f : 0.8f); }
+                    if (_wave.Sample(out float h, out Vector3 n) && Mathf.Abs(h - surface) < 2.5f)
+                    {
+                        surface = h;
+                        swell = Vector3.Slerp(Vector3.up, n, S.Kind == Kind.Yacht ? 0.35f : 0.8f);
+                        // An open hull meeting a wave: it climbs it rather than letting the sea in over the bow.
+                        if (S.Kind != Kind.Yacht)
+                        {
+                            _bowWave ??= new Crest.SampleHeightHelper();
+                            _bowWave.Init(next + fwd * HalfL * 0.8f, Mathf.Max(1f, HalfW * 1.5f), false, null);
+                            if (_bowWave.Sample(out float hb, out Vector3 _) && hb > surface && hb - surface < 1.5f) surface += (hb - surface) * 0.6f;
+                        }
+                    }
                 }
                 catch (Exception e) { Core.Err(e); }
                 var up = Quaternion.FromToRotation(Vector3.up, swell) * (Quaternion.Euler(0, yaw, 0) * (Quaternion.Euler(Mathf.Sin(_bob * 1.3f) * 1.2f * k - Mathf.Clamp(Speed, 0, 12) * 0.35f * k, 0, Mathf.Sin(_bob * 0.9f + 1) * 1.8f * k) * Vector3.up));
                 _up = Vector3.Slerp(_up, up, Mathf.Min(1, 5 * dt)).normalized;
-                next.y = Mathf.Lerp(pos.y, surface + _line, Mathf.Min(1, 8 * dt));
+                // Under way, a small boat rides up out of the water.
+                var plane = S.Kind == Kind.Yacht ? 0 : Mathf.Clamp01(Speed / Mathf.Max(1, S.Speed)) * Planing * k;
+                next.y = Mathf.Lerp(pos.y, surface + _line + plane, Mathf.Min(1, 8 * dt));
                 Move(next, Quaternion.LookRotation(Vector3.ProjectOnPlane(fwd, _up).normalized, _up) * Quaternion.Euler(_pitch, 0, _roll));
                 return;
             }

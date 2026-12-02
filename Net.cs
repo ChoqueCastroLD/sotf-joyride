@@ -11,7 +11,7 @@ namespace Joyride;
 // owns where it is while they do: they send its pose, the host passes it on. Alone, none of this is sent.
 public class Net : Packets.NetEvent
 {
-    const byte HelloMsg = 1, AdoptMsg = 2, PoseMsg = 3, SeatAsk = 4, SeatsMsg = 5, FuelAsk = 6, FuelMsg = 7, HurtMsg = 8, FellMsg = 9, ScoopMsg = 10, DropMsg = 11, SmashMsg = 12, TowMsg = 13;
+    const byte HelloMsg = 1, AdoptMsg = 2, PoseMsg = 3, SeatAsk = 4, SeatsMsg = 5, FuelAsk = 6, FuelMsg = 7, HurtMsg = 8, FellMsg = 9, ScoopMsg = 10, DropMsg = 11, SmashMsg = 12, TowMsg = 13, MotorAskMsg = 14, MotorMsg = 15;
 
     public static readonly Net Event = new();
     public override string Id => "Joyride_Net";
@@ -182,6 +182,35 @@ public class Net : Packets.NetEvent
         Event.Send(p);
     }
 
+    // A player does something with a motor: the host decides.
+    public static void MotorAsk(Motors.Op op, int id, Vector3 from, Vector3 pos, Quaternion rot, int boat)
+    {
+        var p = Event.NewPacket(64, GlobalTargets.OnlyServer);
+        p.Packet.WriteByte(MotorAskMsg);
+        p.Packet.WriteByte((byte)op);
+        p.Packet.WriteInt(id);
+        V3(p.Packet, from);
+        V3(p.Packet, pos);
+        Q(p.Packet, rot);
+        p.Packet.WriteInt(boat);
+        Event.Send(p);
+    }
+
+    // Host: where one motor is now.
+    public static void Motor(Motors.State m)
+    {
+        if (!Online || Client) return;
+        var p = Event.NewPacket(72, GlobalTargets.Others);
+        p.Packet.WriteByte(MotorMsg);
+        p.Packet.WriteInt(m.Id);
+        p.Packet.WriteULong(m.Holder);
+        p.Packet.WriteInt(m.Boat);
+        V3(p.Packet, m.Pos);
+        Q(p.Packet, m.Rot);
+        V3(p.Packet, m.From);
+        Event.Send(p);
+    }
+
     public static void Smash(Vector3 at)
     {
         if (!Client) return;
@@ -215,7 +244,29 @@ public class Net : Packets.NetEvent
                 // (Sent to everyone: the others already have the same.)
                 foreach (var v in Garage.Adopted) { Adopt(v, true); Seats(v); }
                 foreach (var v in Garage.Adopted) if (v.Tower != null) Tow(v, v.Tower, v.TowEnd);
+                foreach (var m in Motors.Moved.Values) Motor(m);
                 break;
+            case MotorAskMsg when !Client:
+            {
+                var op = (Motors.Op)packet.ReadByte();
+                var id = packet.ReadInt();
+                var src = V3(packet);
+                var pos = V3(packet);
+                var rot = Q(packet);
+                var boat = packet.ReadInt();
+                var who = PlayerOf(from);
+                Motors.Do(op, id, src, pos, rot, boat, who);
+                break;
+            }
+            case MotorMsg when Client:
+            {
+                var m = new Motors.State { Id = packet.ReadInt(), Holder = packet.ReadULong(), Boat = packet.ReadInt() };
+                m.Pos = V3(packet);
+                m.Rot = Q(packet);
+                m.From = V3(packet);
+                Motors.Set(m);
+                break;
+            }
             case AdoptMsg:
             {
                 var v = Garage.Find(packet.ReadInt());

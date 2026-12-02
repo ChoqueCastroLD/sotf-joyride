@@ -33,6 +33,8 @@ public sealed class Spec
     public float Wade = 0.9f;
     // Aground: how fast a hull can drag itself, and how deep its keel digs in.
     public float Crawl = 0.5f, Keel;
+    // Left as the game's scenery for now (its code stays: the trailer and the yacht may come back as something else).
+    public bool Off;
 
     // The game's own sitting poses: at the wheel of a golf cart, beside the driver, or sat on something low.
     // (At a yacht's wheel you stand.)
@@ -49,7 +51,7 @@ public sealed class Spec
         },
         new()
         {
-            Kind = Kind.Trailer, Label = "trailer", Names = new[] { "HorseTrailerA" }, Streamed = true, Engine = false, Flip = true, Speed = 0, Reverse = 0, Turn = 0,
+            Kind = Kind.Trailer, Off = true, Label = "trailer", Names = new[] { "HorseTrailerA" }, Streamed = true, Engine = false, Flip = true, Speed = 0, Reverse = 0, Turn = 0,
             Seats = new[] { new Vector3(-0.35f, 0.07f, 0.25f), new Vector3(0.35f, 0.07f, 0.25f), new Vector3(-0.35f, 0.07f, -0.35f), new Vector3(0.35f, 0.07f, -0.35f) },
             Facing = new[] { 90f, -90, 90, -90 },
         },
@@ -61,7 +63,7 @@ public sealed class Spec
         },
         new()
         {
-            Kind = Kind.Yacht, Label = "yacht", Names = new[] { "YachtB", "YachtC" }, Water = true, Body = "YachtDistanceLOD", Anchor = "YachtDistanceLOD", Flip = true, Metres = true, Crawl = 1.6f, Keel = 2.3f,
+            Kind = Kind.Yacht, Off = true, Label = "yacht", Names = new[] { "YachtB", "YachtC" }, Water = true, Body = "YachtDistanceLOD", Anchor = "YachtDistanceLOD", Flip = true, Metres = true, Crawl = 1.6f, Keel = 2.3f,
             Speed = 11, Reverse = 3, Accel = 1.2f, Turn = 16, Tank = 600, Draft = 1.5f, Sink = 0.1f,
             // The wheel at the back of the cockpit, and its two benches.
             Seats = new[] { new Vector3(-1.78f, 5.05f, -8.05f), new Vector3(-1.9f, 5.0f, -5.3f), new Vector3(-1.9f, 5.0f, -6.0f), new Vector3(-1.9f, 5.0f, -6.7f) },
