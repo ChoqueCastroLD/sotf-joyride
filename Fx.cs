@@ -214,7 +214,7 @@ public static class Fx
                 // (Levels set by recording the game's output: the engine sits clearly over the forest and the surf, well short of clipping.)
                 // (Measured by switching it on and off against the game's own background: it came out no louder than the forest.
                 // Raised by 4 dB so the engine is plainly the loudest thing while you drive.)
-                e.setVolume((v.S.Tracks ? 4.1f : 3.5f) * (0.7f + 0.3f * rev));
+                e.setVolume((v.S.Tracks ? 4.1f : 5.2f) * (0.7f + 0.3f * rev));
             }
             catch (Exception x) { Core.Err(x); }
         }
