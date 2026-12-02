@@ -8,7 +8,8 @@ namespace Joyride;
 
 public class Data
 {
-    public int Version = 1;
+    // 2: a trailer's rig points along its drawbar (it used to point out of its back).
+    public int Version = 2;
     public List<int> Ids = new();
     // Per vehicle: rig position 3, rotation 4, prop offset 3 + 4, half length, half width, height, fuel, arm 3.
     public List<float[]> Vehicles = new();
@@ -401,7 +402,18 @@ public static class Garage
             if (f == null || f.Length < 21 || Find(d.Ids[i]) is not { } v) continue;
             try
             {
-                v.AdoptAs(new Vector3(f[0], f[1], f[2]), new Quaternion(f[3], f[4], f[5], f[6]), new Vector3(f[7], f[8], f[9]), new Quaternion(f[10], f[11], f[12], f[13]), f[14], f[15], f[16]);
+                var rot = new Quaternion(f[3], f[4], f[5], f[6]);
+                var offPos = new Vector3(f[7], f[8], f[9]);
+                var offRot = new Quaternion(f[10], f[11], f[12], f[13]);
+                if (d.Version < 2 && v.S.Kind == Kind.Trailer)
+                {
+                    // Saved back to front: the rig is turned round under the trailer, which stays where it stood.
+                    var about = Quaternion.Euler(0, 180, 0);
+                    rot *= about;
+                    offPos = about * offPos;
+                    offRot = about * offRot;
+                }
+                v.AdoptAs(new Vector3(f[0], f[1], f[2]), rot, offPos, offRot, f[14], f[15], f[16]);
                 v.Fuel = f[17];
                 v.Aux[0] = f[18];
                 v.Aux[1] = f[19];

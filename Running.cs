@@ -256,8 +256,10 @@ public sealed class Running
         if (_left)
         {
             // Turning right, the left track runs ahead and the right one back.
-            _phaseL += (forward + turnedRad * TrackX) / Pitch * Phases;
-            _phaseR += (forward - turnedRad * TrackX) / Pitch * Phases;
+            // (Never more than a third of a shoe per frame: faster than that the eye reads the belt as running backwards.)
+            var most = Phases * 0.34f;
+            _phaseL += Mathf.Clamp((forward + turnedRad * TrackX) / Pitch * Phases, -most, most);
+            _phaseR += Mathf.Clamp((forward - turnedRad * TrackX) / Pitch * Phases, -most, most);
             // The ground side of a track runs backwards under the machine: counted down the loop.
             var l = (int)Mathf.Repeat(Mathf.Floor(_phaseL), Phases);
             var r = (int)Mathf.Repeat(Mathf.Floor(_phaseR), Phases);

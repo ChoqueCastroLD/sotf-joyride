@@ -97,7 +97,6 @@ public static class Fx
             if (def)
             {
                 _engine = def.AudioEngineEvent;
-                _rpm = def.GolfCartRpmParamString;
                 _impact = def.ImpactGeneralEvent;
             }
             var oar = Resources.FindObjectsOfTypeAll<RaftDriverController>().FirstOrDefault(r => r && !string.IsNullOrEmpty(r._oarWaterSplashSfx));
@@ -147,6 +146,26 @@ public static class Fx
     public static void Pour(Vehicle v) { Sounds(); Shot(_splash, v.Pos + Vector3.up, 0.7f, 1.5f); }
     public static void Paddle(Vehicle v) { Sounds(); Shot(_splash, v.Pos, 0.6f, UnityEngine.Random.Range(0.9f, 1.1f)); }
 
+    // For the status command and the tests: every running engine, its state and how audible the sound engine rates it.
+    public static string Report()
+    {
+        var lines = new List<string>();
+        foreach (var (v, e) in _engines)
+        {
+            try
+            {
+                e.getPlaybackState(out var state);
+                e.getVolume(out var volume);
+                e.getPitch(out var pitch);
+                var heard = -1f;
+                if (e.getChannelGroup(out var group) == FMOD.RESULT.OK) group.getAudibility(out heard);
+                lines.Add($"{v.S.Label}: {state} volume={volume:0.00} pitch={pitch:0.00} audibility={heard:0.000}");
+            }
+            catch (Exception x) { lines.Add($"{v.S.Label}: {x.Message}"); }
+        }
+        return lines.Count == 0 ? "no engine running" : string.Join("; ", lines);
+    }
+
     // Every vehicle with someone at the wheel and fuel in the tank hums; paddled ones splash as they go.
     public static void Engines()
     {
@@ -169,7 +188,8 @@ public static class Fx
                 if (!has)
                 {
                     Sounds();
-                    var path = v.S.Water && !string.IsNullOrEmpty(_outboard) ? _outboard : _engine;
+                    // A combustion engine for everything (the game's outboard loop); its golf cart's electric hum only if that is missing.
+                    var path = !string.IsNullOrEmpty(_outboard) ? _outboard : _engine;
                     if (string.IsNullOrEmpty(path) || !Studio(out var fm)) continue;
                     e = fm.GetEvent(path);
                     if (!e.isValid()) continue;
@@ -178,15 +198,21 @@ public static class Fx
                     if (!_engineLogged) { _engineLogged = true; e.getPlaybackState(out var state); Core.Log($"engine sound started ({state})"); }
                 }
                 var k = Mathf.Clamp01(Mathf.Abs(v.Speed) / Mathf.Max(1, v.S.Speed));
-                e.set3DAttributes(FMODUnity.RuntimeUtils.To3DAttributes(v.Pos + Vector3.up));
-                if (!string.IsNullOrEmpty(_rpm)) e.setParameterByName(_rpm, k, false);
-                // A big diesel sounds lower than a cart.
+                // Heard from where the engine is for whoever drives: just behind the driver's seat.
+                e.set3DAttributes(FMODUnity.RuntimeUtils.To3DAttributes(v.SeatPos(0) + Vector3.up * 0.6f - v.Forward * 1.2f));
                 // Working the arm loads the engine; the last drops of fuel make it stumble.
-                var load = v.Arm != null && Time.time - v.Arm.WorkedAt < 0.3f ? 0.35f : 0;
+                var load = v.Arm != null && Time.time - v.Arm.WorkedAt < 0.3f ? 0.45f : 0;
+                var rev = Mathf.Max(k, load);
                 var cough = v.Fuel < 0.04f ? Mathf.PerlinNoise(Time.time * 9, v.Id) * 0.3f - 0.15f : 0;
-                var outboard = v.S.Water && !string.IsNullOrEmpty(_outboard);
-                e.setPitch((v.S.Tracks ? 0.45f : outboard ? v.S.Kind == Kind.Yacht ? 0.7f : 1 : 1) * (0.8f + 0.5f * Mathf.Max(k, load)) + cough);
-                e.setVolume(v.S.Tracks || v.S.Kind == Kind.Yacht ? 1.4f : 1);
+                if (string.IsNullOrEmpty(_outboard))
+                {
+                    e.setParameterByName("GolfCart_Velocity", k, false);
+                    e.setParameterByName("Motor_Load", rev, false);
+                }
+                // A big diesel turns over lower than an outboard; all of them rise with the revs.
+                e.setPitch((v.S.Tracks ? 0.62f : v.S.Kind == Kind.Yacht ? 0.78f : 1) * (0.85f + 0.45f * rev) + cough);
+                // (Levels set by recording the game's output: the engine sits clearly over the forest and the surf, well short of clipping.)
+                e.setVolume((v.S.Tracks ? 2.6f : 2.2f) * (0.7f + 0.3f * rev));
             }
             catch (Exception x) { Core.Err(x); }
         }
