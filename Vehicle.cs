@@ -211,6 +211,7 @@ public sealed class Vehicle
         if (S.Speed > 0) Helm = new Helm(this);
         if (S.Kind is Kind.Excavator or Kind.Trailer) Gear = new Running(this);
         Embedded();
+        Resting();
         Garage.Adopted.Add(this);
         Core.Log($"adopted {S.Label} {Id} at {Pos} size {HalfL * 2:0.0}x{HalfW * 2:0.0}x{Height:0.0}");
     }
@@ -386,6 +387,9 @@ public sealed class Vehicle
         // Too steep to climb: it stays where it was (it can still settle where it stands).
         if (normal.y < 0.72f && (next - pos).sqrMagnitude > 1e-9f) { Speed = 0; Push = Vector3.zero; next = pos; normal = _up; LastBlock = "steep"; }
         else next.y = Mathf.Lerp(pos.y, (fl.y + fr.y + rl.y + rr.y) * 0.25f - S.Keel, Mathf.Min(1, 12 * dt));
+        // Wheels and tracks keep it from lying right over on broken ground: it leans, at most a quarter of the way.
+        var lean = Vector3.Angle(normal, Vector3.up);
+        if (lean > 22) normal = Vector3.Slerp(Vector3.up, normal, 22 / lean);
         _up = Vector3.Slerp(_up, normal, Mathf.Min(1, 7 * dt)).normalized;
         Move(next, Quaternion.LookRotation(Vector3.ProjectOnPlane(fwd, _up).normalized, _up) * Quaternion.Euler(_pitch, 0, _roll));
     }
@@ -479,6 +483,40 @@ public sealed class Vehicle
         var half = new Vector3(HalfW + 0.3f, Mathf.Clamp((Height - 0.55f) * 0.45f, 0.25f, 1.4f), HalfL + 0.3f);
         foreach (var c in Physics.OverlapBox(Pos + Vector3.up * (Lift + half.y), half, Rot, Core.Solid, QueryTriggerInteraction.Ignore))
             if (c && !c.transform.IsChildOf(Rig) && c.gameObject.layer != Core.TerrainLayer) _wedged.Add(c.Pointer);
+    }
+
+    // Scenery the game laid ON the vehicle (a mossy rock on an excavator's arm) would hang in the air once it drives
+    // off: anything small whose only support is the vehicle is put away, and comes back when the world is left.
+    public readonly List<GameObject> PutAway = new();
+
+    void Resting()
+    {
+        if (S.Water) return;
+        var half = new Vector3(HalfW + 1.5f, 4, HalfL + 5);
+        foreach (var c in Physics.OverlapBox(Pos + Vector3.up * 4.6f, half, Rot, Core.Solid, QueryTriggerInteraction.Ignore))
+        {
+            if (!c || c.transform.IsChildOf(Rig) || c.gameObject.layer == Core.TerrainLayer || c.attachedRigidbody) continue;
+            var b = c.bounds;
+            if (b.size.magnitude > 4 || b.min.y < Pos.y + 0.9f) continue;
+            // What is right under it: the vehicle, or the world?
+            var n = Physics.RaycastNonAlloc(b.center, Vector3.down, Hits, b.extents.y + 1.2f, Core.Solid, QueryTriggerInteraction.Ignore);
+            var best = float.MaxValue;
+            var mine = false;
+            for (var i = 0; i < n; i++)
+            {
+                var h = Hits[i];
+                if (h.collider == c || h.distance >= best) continue;
+                best = h.distance;
+                mine = h.collider.transform.IsChildOf(Rig);
+            }
+            if (!mine) continue;
+            var lod = c.GetComponentInParent<LODGroup>();
+            var go = lod && lod.transform.GetComponentsInChildren<Collider>(true).Length <= 3 ? lod.gameObject : c.gameObject;
+            if (!go.activeSelf) continue;
+            go.SetActive(false);
+            PutAway.Add(go);
+            Core.Log($"{S.Label}: put away {go.name}, which was lying on it");
+        }
     }
 
     // How far above its own bottom the hull meets things: just over the ground or the waterline (a keel is below both).

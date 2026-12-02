@@ -43,7 +43,12 @@ public static class Garage
 
     public static void Close()
     {
-        foreach (var v in Adopted) { v.Helm?.Release(); if (v.Rig) UnityEngine.Object.Destroy(v.Rig.gameObject); }
+        foreach (var v in Adopted)
+        {
+            v.Helm?.Release();
+            foreach (var go in v.PutAway) if (go) go.SetActive(true);
+            if (v.Rig) UnityEngine.Object.Destroy(v.Rig.gameObject);
+        }
         All.Clear();
         Adopted.Clear();
         ById.Clear();
