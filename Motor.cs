@@ -22,6 +22,8 @@ public static class Motors
         // Where it came from (the game's prop there is hidden, for everyone).
         public Vector3 From;
         public Transform Model;
+        // Host: slow ticks in a row its carrier was not among the players.
+        public int Missed;
     }
 
     // The game's own loose motors, as found when the island loads.
@@ -151,7 +153,7 @@ public static class Motors
                 {
                     if (m.Holder != 0 || m.Boat != 0) return;
                 }
-                else m = new State { Id = id, From = from };
+                else m = new State { Id = id, From = from, Pos = from };
                 m.Holder = who;
                 break;
             case Op.Drop:
@@ -175,6 +177,7 @@ public static class Motors
                 if (v == null || v.Motor == 0 || v.Seats[0] != 0 || !Moved.TryGetValue(v.Motor, out m)) return;
                 m.Boat = 0;
                 m.Holder = who;
+                m.Pos = v.Pos;
                 break;
             }
             default: return;
@@ -368,12 +371,9 @@ public static class Motors
         {
             var pos = m.Pos;
             var rot = m.Rot;
-            if (m.Holder != 0 && Core.PlayerById(m.Holder) is { } t)
-            {
-                // Carried when the game was saved: it is found at their feet.
-                pos = t.position + Vector3.up * 0.15f;
-                rot = Quaternion.Euler(0, t.eulerAngles.y + 90, 90);
-            }
+            // Carried when the game was saved: it is found at their feet (else where it was last seen, else where it came from).
+            if (m.Holder != 0 && Core.PlayerById(m.Holder) is { } t) pos = AtFeet(t, out rot);
+            else if (m.Holder != 0 && pos == Vector3.zero) pos = m.From;
             d.MotorIds.Add(m.Id);
             d.MotorBoats.Add(m.Boat);
             d.Motors.Add(new[] { pos.x, pos.y, pos.z, rot.x, rot.y, rot.z, rot.w, m.From.x, m.From.y, m.From.z });
@@ -396,9 +396,45 @@ public static class Motors
     }
 
     // Players come and go: a motor in the arms of someone who just turned up is put there.
+    // Host: each carried motor follows its carrier's last spot, and one whose carrier left the game is put down where they last stood.
     public static void Slow()
     {
-        foreach (var m in Moved.Values) if (m.Holder != 0 && m.Holder != Net.Me && (!m.Model || !m.Model.parent || !m.Model.gameObject.activeSelf)) Show(m, true);
+        foreach (var m in Moved.Values)
+        {
+            if (m.Holder == 0) continue;
+            var t = Core.PlayerById(m.Holder);
+            if (Core.Host && m.Holder != Net.Me)
+            {
+                if (t) { m.Pos = AtFeet(t, out m.Rot); m.Missed = 0; }
+                // (Gone twice in a row: not just a moment's gap in the list of players.)
+                else if (++m.Missed >= 2) { _left.Add(m); continue; }
+            }
+            if (m.Holder != Net.Me && t && (!m.Model || !m.Model.parent || !m.Model.gameObject.activeSelf)) Show(m, true);
+        }
+        foreach (var m in _left)
+        {
+            m.Holder = 0;
+            m.Missed = 0;
+            if (m.Pos == Vector3.zero) m.Pos = m.From;
+            Set(m, true);
+            Net.Motor(m);
+        }
+        _left.Clear();
+    }
+
+    static readonly List<State> _left = new();
+
+    // On the ground at a player's feet, on its side as the game's own motors lie.
+    static Vector3 AtFeet(Transform t, out Quaternion rot)
+    {
+        var at = t.position;
+        var fwd = Core.Flat(t.forward).normalized;
+        if (fwd.sqrMagnitude < 0.1f) fwd = Vector3.forward;
+        rot = Quaternion.LookRotation(Vector3.Cross(fwd, Vector3.up), Vector3.up) * Quaternion.Euler(0, 0, 90);
+        if (Physics.Raycast(at + Vector3.up * 1.5f, Vector3.down, out var hit, 4, Core.Solid, QueryTriggerInteraction.Ignore)) at = hit.point;
+        else at.y = Mathf.Max(Core.TerrainY(at), at.y - 1);
+        at.y += Lowest(rot);
+        return at;
     }
 
     // A boat from before motors had to be fitted: it keeps the motor it already had.

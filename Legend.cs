@@ -21,6 +21,9 @@ public static class Legend
     static readonly List<(GameObject row, TextMeshProUGUI key, TextMeshProUGUI what, RectTransform cap)> _rows = new();
     static float _alpha, _pulse, _shown;
     static string _sig;
+    // What the text was last built from (the mode and the language): unchanged, nothing is built again.
+    static int _mode = -1;
+    static string _lang;
     static readonly Dictionary<string, Texture2D> _icons = new();
 
     public static Texture2D Icon(string name)
@@ -234,6 +237,11 @@ public static class Legend
         var map = Sons.Input.InputSystem.InputMapping.@default;
         var driver = v != null && Rider.Seat == 0 && v.S.Speed > 0;
         var arm = driver && v.Arm != null && Rider.ArmMode;
+        var mode = carrying ? 1 : (driver ? 2 : 0) | (v.Arm != null ? 4 : 0) | (arm ? 8 : 0);
+        var lang = Lang.T(Lang.Motor);
+        if (_sig != null && mode == _mode && ReferenceEquals(lang, _lang)) { Swell(dt); return; }
+        _mode = mode;
+        _lang = lang;
         var lines = new List<(string, string)>();
         string icon, title;
         if (carrying)
@@ -285,7 +293,12 @@ public static class Legend
             _title.text = title;
             Rows(lines);
         }
-        // A short swell of the mode icon when the mode changes.
+        Swell(dt);
+    }
+
+    // A short swell of the mode icon when the mode changes.
+    static void Swell(float dt)
+    {
         _pulse = Mathf.MoveTowards(_pulse, 0, dt * 2.5f);
         var s = 1 + Mathf.Sin(_pulse * Mathf.PI) * 0.35f;
         _iconRt.localScale = new Vector3(s, s, 1);
