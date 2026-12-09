@@ -37,7 +37,8 @@ public static class Motors
     static readonly List<Spot> Spots = new();
     public static readonly Dictionary<int, State> Moved = new();
     static readonly List<BoatEngine> _cannibal = new();
-    static float _nextCannibal;
+    static readonly HashSet<IntPtr> _cannibalSeen = new();
+    static bool _cannibalScanned;
     static Transform _ui;
 
     public const int WorldTag = 0x10000000, CannibalTag = 0x20000000, SpareTag = 0x30000000;
@@ -62,7 +63,8 @@ public static class Motors
         Moved.Clear();
         Spots.Clear();
         _cannibal.Clear();
-        _nextCannibal = 0;
+        _cannibalSeen.Clear();
+        _cannibalScanned = false;
         if (_ui) Object.Destroy(_ui.gameObject);
         _ui = null;
     }
@@ -91,22 +93,32 @@ public static class Motors
     // The heavy cannibal's motor, once he lies dead (or it fell from his hands).
     static IEnumerable<BoatEngine> Loose()
     {
-        if (Time.time >= _nextCannibal)
+        // One scan per world (FindObjectsOfTypeAll costs ~150 ms); after that the OnEnable hook adds new ones.
+        if (!_cannibalScanned)
         {
-            _nextCannibal = Time.time + 20;
-            _cannibal.Clear();
-            // (The motors lying about are their own spots, not this.)
-            try { foreach (var e in Resources.FindObjectsOfTypeAll<BoatEngine>()) if (e && e.gameObject.scene.IsValid() && !Spots.Any(s => s.T && e.transform.IsChildOf(s.T))) _cannibal.Add(e); }
+            _cannibalScanned = true;
+            try { foreach (var e in Resources.FindObjectsOfTypeAll<BoatEngine>()) Seen(e); }
             catch (Exception x) { Core.Err(x); }
         }
+        for (var i = _cannibal.Count - 1; i >= 0; i--)
+            if (!_cannibal[i]) { _cannibalSeen.Remove(_cannibal[i].Pointer); _cannibal.RemoveAt(i); }
         foreach (var e in _cannibal)
         {
-            if (!e || !e.gameObject.activeInHierarchy) continue;
+            if (!e.gameObject.activeInHierarchy) continue;
+            // (The motors lying about are their own spots, not this.)
+            if (Spots.Any(s => s.T && e.transform.IsChildOf(s.T))) continue;
             VailActor actor = null;
             try { actor = e._actor; } catch { }
             if (actor && !actor.IsDead()) continue;
             yield return e;
         }
+    }
+
+    // A motor in the world (the heavy cannibal's comes and goes with him).
+    public static void Seen(BoatEngine e)
+    {
+        if (!e || !e.gameObject.scene.IsValid() || !_cannibalSeen.Add(e.Pointer)) return;
+        _cannibal.Add(e);
     }
 
     // Every motor near a point that is free to pick up: where it is, and how to name it.
@@ -454,3 +466,14 @@ public static class Motors
     public static string Status() => $"motors: {Spots.Count} lying about ({Spots.Count(s => s.Gone)} taken), {Moved.Count} moved: " +
         string.Join(", ", Moved.Values.Select(m => $"{m.Id:X}:{(m.Holder != 0 ? "held" : m.Boat != 0 ? "boat" : "ground")}"));
 }
+
+[HarmonyLib.HarmonyPatch(typeof(BoatEngine), nameof(BoatEngine.OnEnable))]
+static class MotorEnabled
+{
+    static void Postfix(BoatEngine __instance)
+    {
+        try { Motors.Seen(__instance); }
+        catch (Exception x) { Core.Err(x); }
+    }
+}
+
