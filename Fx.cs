@@ -90,7 +90,8 @@ public static class Fx
 
     static void Sounds()
     {
-        if (_soundsSearched) return;
+        // (A dedicated server hears nothing.)
+        if (_soundsSearched || Core.Ds) return;
         _soundsSearched = true;
         try
         {
@@ -112,7 +113,7 @@ public static class Fx
 
     static void Shot(string path, Vector3 at, float volume = 1, float pitch = 1)
     {
-        if (string.IsNullOrEmpty(path) || !Studio(out var fm)) return;
+        if (Core.Ds || string.IsNullOrEmpty(path) || !Studio(out var fm)) return;
         try
         {
             var e = fm.PlayOneShot(path, at, null);

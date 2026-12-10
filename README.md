@@ -43,7 +43,7 @@ When you get into a vehicle with a seat to spare, a companion standing close cli
 
 ## Multiplayer
 
-Works in co-op: **everyone needs the mod**. Any player can drive, ride, push, refuel, carry and fit a motor or work an excavator. Whoever drives decides where the vehicle goes and everyone else sees it move, arm, outboard and hands included; the host keeps track of seats, fuel, motors and what happens to creatures and trees. Vehicles stay where you leave them and are saved with the world (by the host).
+Works in co-op: **everyone needs the mod**. Works on dedicated servers: install it on the server and on every player. Any player can drive, ride, push, refuel, carry and fit a motor or work an excavator. Whoever drives decides where the vehicle goes and everyone else sees it move, arm, outboard and hands included; the host keeps track of seats, fuel, motors and what happens to creatures and trees. Vehicles stay where you leave them and are saved with the world (by the host).
 
 ## Good to know
 

@@ -18,8 +18,8 @@ public class Net : Packets.NetEvent
 
     public static bool Online => BoltNetwork.isRunning;
     public static bool Client => BoltNetwork.isClient;
-    // Alone there are no network ids: the one player is 1.
-    public static ulong Me => Online && LocalPlayer.Transform && LocalPlayer.Transform.GetComponent<BoltEntity>() is { } e && e.isAttached ? e.networkId.PackedValue : 1;
+    // Alone there are no network ids: the one player is 1. A dedicated server plays no one: 0, nobody's seat or motor.
+    public static ulong Me => Core.Ds ? 0 : Online && LocalPlayer.Transform && LocalPlayer.Transform.GetComponent<BoltEntity>() is { } e && e.isAttached ? e.networkId.PackedValue : 1;
 
     public static ulong IdOf(Component c) => c && c.GetComponent<BoltEntity>() is { } e && e.isAttached ? e.networkId.PackedValue : 0;
 
@@ -220,6 +220,15 @@ public class Net : Packets.NetEvent
         Event.Send(p);
     }
 
+    // Host: every vehicle, seat, hitch and motor as they stand. (Sent to everyone: the others already have the same.)
+    public static void Everything()
+    {
+        if (!Online || Client) return;
+        foreach (var v in Garage.Adopted) { Adopt(v, true); Seats(v); }
+        foreach (var v in Garage.Adopted) if (v.Tower != null) Tow(v, v.Tower, v.TowEnd);
+        foreach (var m in Motors.Moved.Values) Motor(m);
+    }
+
     static ulong PlayerOf(BoltConnection c)
     {
         if (c == null || !PlayerTracker.Instance) return 0;
@@ -241,10 +250,7 @@ public class Net : Packets.NetEvent
         switch (packet.ReadByte())
         {
             case HelloMsg when !Client:
-                // (Sent to everyone: the others already have the same.)
-                foreach (var v in Garage.Adopted) { Adopt(v, true); Seats(v); }
-                foreach (var v in Garage.Adopted) if (v.Tower != null) Tow(v, v.Tower, v.TowEnd);
-                foreach (var m in Motors.Moved.Values) Motor(m);
+                Everything();
                 break;
             case MotorAskMsg when !Client:
             {

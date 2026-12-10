@@ -1,4 +1,5 @@
 using RedLoader;
+using RedLoader.Utils;
 using Sons.Ai.Vail;
 using SonsSdk;
 using SonsSdk.Networking;
@@ -11,6 +12,10 @@ namespace Joyride;
 public static class Core
 {
     public static bool InGame;
+    // A dedicated server: no player, no camera, no screen. It keeps the vehicles, seats, fuel and motors and answers the players.
+    public static bool Ds => LoaderEnvironment.IsDedicatedServer;
+    // Set when a world has started (the server has no player to wait for).
+    public static bool Started;
     public static bool Host => !Net.Client;
     public static readonly List<(ulong id, Transform t)> Players = new();
     // Actors riding or carried by a vehicle: their own brain is off (see Patches).
@@ -29,7 +34,7 @@ public static class Core
         Packets.Register(Net.Event);
         _upd = () => Safe(Tick);
         _late = () => Safe(Late);
-        _scene = s => { if (s != ESonsScene.Game) { Leave(); Garage.Saved = null; } };
+        _scene = s => { if (s != ESonsScene.Game) { Started = false; Leave(); Garage.Saved = null; } };
         GlobalEvents.OnUpdate.Subscribe(_upd);
         GlobalEvents.OnLateUpdate.Subscribe(_late);
         SdkEvents.OnSonsSceneInitialized.Subscribe(_scene);
@@ -59,6 +64,16 @@ public static class Core
         catch (Exception e) { Err(e); }
     }
 
+    // A server has no player to wait for, but the world it starts with has no ground for a while yet: vehicles put back
+    // from the save would be placed on nothing. (Asked twice a second, only until it is there.)
+    static float _groundAt;
+    static bool GroundReady()
+    {
+        if (Time.time < _groundAt) return false;
+        _groundAt = Time.time + 0.5f;
+        return Terrain.activeTerrain && Physics.Raycast(new Vector3(0, 1000, 0), Vector3.down, 2000, Solid, QueryTriggerInteraction.Ignore);
+    }
+
     static void Enter()
     {
         InGame = true;
@@ -86,7 +101,15 @@ public static class Core
     {
         if (!InGame)
         {
-            if (LocalPlayer.IsInWorld && LocalPlayer.Transform) Enter();
+            if (Ds ? Started && GroundReady() : LocalPlayer.IsInWorld && LocalPlayer.Transform) Enter();
+            return;
+        }
+        if (Ds)
+        {
+            // Nobody here drives, sits, carries or looks: the server follows what it hears and runs the companions.
+            if (Time.time >= _nextPlayers) RefreshPlayers();
+            Garage.Tick();
+            Crew.Tick();
             return;
         }
         if (!LocalPlayer.Transform) return;
@@ -99,7 +122,9 @@ public static class Core
 
     static void Late()
     {
-        if (!InGame || !LocalPlayer.Transform) return;
+        if (!InGame) return;
+        if (Ds) { Crew.Late(); return; }
+        if (!LocalPlayer.Transform) return;
         Garage.Late();
         Rider.Late();
         Hud.Tick();
@@ -111,10 +136,11 @@ public static class Core
     {
         _nextPlayers = Time.time + 0.25f;
         Players.Clear();
-        Players.Add((Net.Me, LocalPlayer.Transform));
+        var me = Ds ? null : LocalPlayer.Transform;
+        if (me) Players.Add((Net.Me, me));
         if (!Net.Online || !PlayerTracker.Instance) return;
         foreach (var p in PlayerTracker.Instance.AllPlayers)
-            if (p && p.transform.Pointer != LocalPlayer.Transform.Pointer && Net.IdOf(p.transform) is var pid && pid != 0) Players.Add((pid, p.transform));
+            if (p && (!me || p.transform.Pointer != me.Pointer) && Net.IdOf(p.transform) is var pid && pid != 0) Players.Add((pid, p.transform));
     }
 
     public static Transform PlayerById(ulong id)

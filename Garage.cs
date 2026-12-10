@@ -78,7 +78,12 @@ public static class Garage
         if (All.Count == 0) return;
         _scans = 99;
         Core.Log($"found {All.Count} vehicles: {string.Join(", ", All.GroupBy(v => v.S.Label).Select(g => $"{g.Count()} {g.Key}"))}");
-        if (Saved != null && Core.Host) Apply(Saved);
+        if (Saved != null && Core.Host)
+        {
+            Apply(Saved);
+            // (Players may already be in, on a server that took its time: they get the vehicles as they were saved.)
+            Net.Everything();
+        }
         Saved = null;
     }
 
@@ -129,13 +134,16 @@ public static class Garage
         var dt = Time.deltaTime;
         foreach (var v in Adopted)
         {
-            v.Helm?.Tick();
+            // (A dedicated server draws nothing: no hands, screens or propellers there.)
+            if (!Core.Ds) v.Helm?.Tick();
             if (Rider.Driving(v)) continue;
             if (Time.time < v.LocalUntil) v.Simulate(0, 0, v.Push.sqrMagnitude < 0.01f, dt);
             else if (!v.Local) v.Follow(dt);
         }
-        Fx.Engines();
         if (Time.time >= _nextSlow) Slow();
+        // A dedicated server only follows what it hears: no sound, no prompt, nobody to look or press a key.
+        if (Core.Ds) return;
+        Fx.Engines();
         if (Time.time >= _nextFocus) Focus();
         if (_focus.Act != Act.None && !Rider.Seated && LocalPlayer.IsInWorld && Sons.Input.InputSystem.InputMapping.@default.Take.WasPressedThisFrame()) Use(_focus);
     }
@@ -367,6 +375,8 @@ public static class Garage
     // Everyone, after the seats of a vehicle changed.
     public static void OnSeats(Vehicle v)
     {
+        // A dedicated server sits nobody: no arms to hold, no seat of its own (its id, 0, is every empty seat's).
+        if (Core.Ds) { Crew.OnSeats(v); return; }
         v.Helm?.Driver(v.Seats[0]);
         var mine = v.SeatOf(Net.Me);
         if (mine >= 0 && (Rider.V != v || Rider.Seat != mine)) Rider.Sit(v, mine);
@@ -469,6 +479,7 @@ public static class Garage
 
     public static void DebugGoto(string kind)
     {
+        if (!LocalPlayer.Transform) { Core.Log("joyride_goto needs a player (not on a dedicated server)"); return; }
         kind = (kind ?? "").Trim().ToLowerInvariant();
         var me = LocalPlayer.Transform.position;
         Vehicle best = null;
@@ -481,6 +492,7 @@ public static class Garage
 
     public static void DebugFuel()
     {
+        if (!LocalPlayer.Transform) { Core.Log("joyride_fuel needs a player (not on a dedicated server)"); return; }
         var me = LocalPlayer.Transform.position;
         Vehicle best = null;
         foreach (var v in All) if (v.S.Engine && (best == null || (v.Pos - me).sqrMagnitude < (best.Pos - me).sqrMagnitude)) best = v;
