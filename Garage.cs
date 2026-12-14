@@ -284,7 +284,7 @@ public static class Garage
                 if (LocalPlayer.Inventory.AmountOf(FuelItem, true, false) <= 0) break;
                 LocalPlayer.Inventory.RemoveItem(FuelItem, 1, false, false, false, null, false);
                 Fx.Pour(v);
-                Net.Fuel(v, FuelPerBottle);
+                Net.Fuel(v, FuelPerBottle, 1);
                 break;
             case Act.Hitch:
                 if (Puller(v, out var end) is { } puller && puller.Adopt())

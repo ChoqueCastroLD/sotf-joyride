@@ -95,6 +95,7 @@ public static class Core
         Hud.Clear();
         Legend.Clear();
         Held.Clear();
+        Net.Clear();
     }
 
     static void Tick()

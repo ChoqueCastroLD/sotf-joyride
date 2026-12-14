@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.12
+- Multiplayer: a player joining asks the host again (a few times) until everything has arrived, instead of missing it when the first answer gets lost.
+- Multiplayer: claiming a vehicle as a guest is sent again until the host confirms it.
+- Multiplayer: pouring fuel as a guest can no longer be lost or counted twice; the can comes back if the host never answers.
+- Multiplayer: fixed the "exception thrown while handling lost packet" errors that could fill the log during heavy network traffic.
+- The host and every player need this version (the network messages changed).
+
 ## 1.0.11
 - Works on dedicated servers. Before, the server refused to load the mod at all, so nothing could be driven there. Install it on the server and on every player. The server keeps the vehicles, seats, fuel and outboard motors, saves them with the world, and runs Kelvin and Virginia when they ride along; whoever drives still steers on their own machine.
 - Console: `joyride_goto` and `joyride_fuel` say they need a player instead of failing when typed on a server.
