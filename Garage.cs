@@ -85,6 +85,7 @@ public static class Garage
             Net.Everything();
         }
         Saved = null;
+        Net.Found();
     }
 
     static void Consider(Transform t)

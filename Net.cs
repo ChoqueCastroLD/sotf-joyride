@@ -60,11 +60,29 @@ public class Net : Packets.NetEvent
         _expect = -1;
     }
 
-    // On joining: ask for everything, and ask again until all of it came.
+    static bool _helloLater;
+
+    // On joining: ask for everything, and ask again until all of it came. Not before this game has found the island's
+    // vehicles: the host's answer names them, and an answer about a vehicle not found yet was lost (a player who joined
+    // saw every moved vehicle back where the game first put it).
     public static void Hello()
     {
         Clear();
         if (!Client) return;
+        _helloLater = Garage.All.Count == 0;
+        if (!_helloLater) Ask();
+    }
+
+    // The vehicles have been found: a hello that waited for them goes out.
+    public static void Found()
+    {
+        if (!Client || !_helloLater) return;
+        _helloLater = false;
+        Ask();
+    }
+
+    static void Ask()
+    {
         _helloAsks = 0;
         SayHello();
         if (!_helloWait) HelloRetry().RunCoro();

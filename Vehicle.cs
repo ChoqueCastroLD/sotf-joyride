@@ -293,7 +293,7 @@ public sealed class Vehicle
         for (var i = 0; i < n; i++)
         {
             var h = Hits[i];
-            if (h.distance >= best || Rig && h.collider.transform.IsChildOf(Rig)) continue;
+            if (h.distance >= best || Rig && h.collider.transform.IsChildOf(Rig) || Fixed(h.collider)) continue;
             best = h.distance;
             y = h.point.y;
         }
@@ -362,7 +362,17 @@ public sealed class Vehicle
         var right = Quaternion.Euler(0, yaw, 0) * Vector3.right;
         if (S.Water)
         {
-            var depth = _depth = Core.WaterDepth(next, out var surface);
+            var depth = Core.WaterDepth(next, out var surface);
+            // The heightmap is not the whole bottom (reed beds, holes, seabed meshes): where it reads shallow but the real
+            // ground under the hull is well below it, the water is measured from that ground, or the hull would be set
+            // down on it, under the water. (Only asked in the shallows: nothing more on open water.)
+            if (depth < S.Draft && Ground(next, pos.y + Mathf.Min(2.2f, Height * 0.6f + 0.6f), out var gy) && gy < Core.TerrainY(next) - 0.25f)
+            {
+                var g = new Vector3(next.x, gy + 0.05f, next.z);
+                var real = Sons.Physics.WaterUtilities.WorldPositionDepthInWater(g, false);
+                if (real > depth) { depth = real; surface = g.y + real; }
+            }
+            _depth = depth;
             Afloat = depth >= S.Draft;
             if (Afloat)
             {
@@ -430,8 +440,110 @@ public sealed class Vehicle
         MovedFrame = Time.frameCount;
         Rig.SetPositionAndRotation(p, r);
         Pos = p;
+        Cargo(p, r);
         // Tracks and wheels turn by how far it really went, whoever moved it.
         Gear?.Moved(Vector3.Dot(p - _fromPos, Core.Flat(r * Vector3.forward).normalized), Mathf.DeltaAngle(Yaw(_fromRot), Yaw(r)) * Mathf.Deg2Rad);
+    }
+
+    // A log or another loose thing that belongs to another player's game (or the server's): here it is a body nothing
+    // can push, so a vehicle stopped dead against it or climbed it, while in single player it just shoved it aside.
+    // Those are no obstacle and no ground. (Asked once per body: remembered by pointer.)
+    static readonly Dictionary<IntPtr, bool> _loose = new();
+
+    static bool Fixed(Collider c)
+    {
+        var rb = c.attachedRigidbody;
+        if (!rb || !rb.isKinematic) return false;
+        if (_loose.TryGetValue(rb.Pointer, out var loose)) return loose;
+        if (_loose.Count > 512) _loose.Clear();
+        return _loose[rb.Pointer] = rb.GetComponentInChildren<Sons.Gameplay.PickUp>(true) || rb.GetComponentInParent<Sons.Gameplay.PickUp>();
+    }
+
+    // Loose things lying on its deck or its bed (logs, stones, anything dropped there) go where it goes. The hull is
+    // not pushed by physics, it is put where it belongs each frame, so nothing dragged them along: they stayed behind
+    // in the air and fell into the sea. Which things are aboard is looked at twice a second, and only while it moves.
+    // (In multiplayer each game carries the things it owns: the others see them through the game's own sync.)
+    readonly List<Rigidbody> _cargo = new();
+    // Loose things in the way of a vehicle someone else drives: this game's copy of it passes through them. It arrives
+    // in steps (a server ticks slowly), and a body it landed in was thrown across the map or pushed under the ground.
+    readonly List<Rigidbody> _passing = new();
+    readonly HashSet<IntPtr> _passingNow = new();
+    Collider[] _own;
+    // (One body has several colliders, and each lookup hands out a new wrapper: told apart by pointer.)
+    readonly HashSet<IntPtr> _cargoSeen = new();
+    float _cargoAt;
+    static readonly Il2CppReferenceArray<Collider> CargoNear = new(64);
+    static readonly int PlayerLayer = LayerMask.NameToLayer("Player"), PickUpLayer = LayerMask.NameToLayer("PickUp");
+
+    void Cargo(Vector3 p, Quaternion r)
+    {
+        if ((p - _fromPos).sqrMagnitude < 1e-10f && Quaternion.Angle(r, _fromRot) < 1e-3f) return;
+        if (Time.time >= _cargoAt)
+        {
+            _cargoAt = Time.time + 0.5f;
+            _cargo.Clear();
+            _cargoSeen.Clear();
+            var driven = Local;
+            var ahead = driven ? 0.2f : 1.5f + Mathf.Abs(Speed) * 0.6f;
+            var half = new Vector3(HalfW + ahead, Height * 0.5f + 0.9f, HalfL + ahead);
+            var n = Physics.OverlapBoxNonAlloc(_fromPos + _fromRot * Vector3.up * half.y, half, CargoNear, _fromRot, ~Core.Creatures, QueryTriggerInteraction.Ignore);
+            _passingNow.Clear();
+            for (var i = 0; i < n; i++)
+            {
+                var c = CargoNear[i];
+                var rb = c ? c.attachedRigidbody : null;
+                if (!rb || rb.transform.IsChildOf(Rig) || !_cargoSeen.Add(rb.Pointer)) continue;
+                // (Settled pickups are kinematic: they hung in the air where the deck had been.)
+                if (rb.isKinematic && rb.gameObject.layer != PickUpLayer && !rb.GetComponentInChildren<Sons.Gameplay.PickUp>()) continue;
+                if (rb.gameObject.layer == PlayerLayer || rb.GetComponentInParent<VailActor>()) continue;
+                if (rb.GetComponentInParent<BoltEntity>() is { } e && e.isAttached && !e.isOwner) continue;
+                // Resting on the vehicle (or on something that is), not just floating past its side.
+                var hits = Physics.RaycastNonAlloc(rb.worldCenterOfMass + Vector3.up * 0.1f, Vector3.down, Hits, 1.6f, Core.Solid, QueryTriggerInteraction.Ignore);
+                var mine = false;
+                for (var j = 0; j < hits && !mine; j++) mine = Hits[j].collider.transform.IsChildOf(Rig);
+                if (mine) _cargo.Add(rb);
+                else if (!driven && !rb.isKinematic && (rb.gameObject.layer == PickUpLayer || rb.GetComponentInChildren<Sons.Gameplay.PickUp>(true)))
+                {
+                    _passingNow.Add(rb.Pointer);
+                    Pass(rb, true);
+                }
+            }
+            // Left behind (or it is driven from here now): solid to it again.
+            for (var i = _passing.Count - 1; i >= 0; i--)
+            {
+                var rb = _passing[i];
+                if (rb && _passingNow.Contains(rb.Pointer)) continue;
+                if (rb) Pass(rb, false, true);
+                _passing.RemoveAt(i);
+            }
+        }
+        if (_cargo.Count == 0) return;
+        var turn = Quaternion.Euler(0, Mathf.DeltaAngle(Yaw(_fromRot), Yaw(r)), 0);
+        foreach (var rb in _cargo)
+        {
+            if (!rb) continue;
+            // (Both the body and its transform: a body the physics is still moving would be put back otherwise.)
+            var at = p + turn * (rb.position - _fromPos);
+            var rot = turn * rb.rotation;
+            rb.position = at;
+            rb.rotation = rot;
+            rb.transform.SetPositionAndRotation(at, rot);
+        }
+    }
+
+    void Pass(Rigidbody rb, bool through, bool listed = false)
+    {
+        if (through)
+        {
+            foreach (var o in _passing) if (o && o.Pointer == rb.Pointer) return;
+            _passing.Add(rb);
+        }
+        if (_own == null || _own.Length == 0 || !_own[0]) _own = Rig.GetComponentsInChildren<Collider>(true);
+        foreach (var theirs in rb.GetComponentsInChildren<Collider>(true))
+        {
+            if (!theirs || theirs.isTrigger) continue;
+            foreach (var mine in _own) if (mine && !mine.isTrigger) Physics.IgnoreCollision(mine, theirs, through);
+        }
     }
 
     // Standing on its deck or its bed (not in a seat): where this frame's step takes a point with it.
@@ -566,7 +678,7 @@ public sealed class Vehicle
         for (var i = 0; i < n; i++)
         {
             var c = Near[i];
-            if (!c || c.transform.IsChildOf(Rig) || c.gameObject.layer == Core.TerrainLayer || _wedged.Contains(c.Pointer)) continue;
+            if (!c || c.transform.IsChildOf(Rig) || c.gameObject.layer == Core.TerrainLayer || _wedged.Contains(c.Pointer) || Fixed(c)) continue;
             if (((1 << c.gameObject.layer) & Core.Creatures) != 0)
             {
                 var actor = c.GetComponentInParent<VailActor>();

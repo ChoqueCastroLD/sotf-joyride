@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.13
+- Things lying on a boat's deck or a trailer's bed (stones, logs, anything you dropped there) now travel with it. Before, they stayed behind in the air and fell into the water.
+- Multiplayer: a player who joins now sees every moved vehicle where it really is. Before, a vehicle could show back at the spot the game first put it.
+- Servers: an excavator is no longer stopped by logs and other loose things lying on the ground (they belong to the server, so the driver's game could not push them).
+- Servers: a vehicle someone else drives no longer throws loose things around or pushes them under the ground.
+- Boats: in shallows where the real bottom lies below the terrain (reed beds), the hull stays afloat instead of being set down under the water.
+
 ## 1.0.12
 - Multiplayer: a player joining asks the host again (a few times) until everything has arrived, instead of missing it when the first answer gets lost.
 - Multiplayer: claiming a vehicle as a guest is sent again until the host confirms it.
