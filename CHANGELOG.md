@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.14
+- Dedicated servers: Kelvin and Virginia sit still while they ride along. Before, their minds kept running on a server and they kept trying to walk off while sitting in the seat. The same fix covers a creature hanging from an excavator's bucket. Only the server needs this version.
+
 ## 1.0.13
 - Things lying on a boat's deck or a trailer's bed (stones, logs, anything you dropped there) now travel with it. Before, they stayed behind in the air and fell into the water.
 - Multiplayer: a player who joins now sees every moved vehicle where it really is. Before, a vehicle could show back at the spot the game first put it.

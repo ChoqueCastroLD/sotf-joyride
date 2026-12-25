@@ -200,3 +200,16 @@ static class NoThink
         return false;
     }
 }
+
+// The dedicated server's build of the game has the method above melted into the actor's tick, where no patch sees it. There
+// the tick calls this one (in the players' build nobody does).
+[HarmonyPatch(typeof(VailControllerBase), nameof(VailControllerBase.Run))]
+static class NoThinkServer
+{
+    static bool Prefix(VailActor vailActor, ref bool __result)
+    {
+        if (!vailActor || !Core.Held.Contains(vailActor.Pointer)) return true;
+        __result = false;
+        return false;
+    }
+}
