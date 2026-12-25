@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.15
+- Runs only on the official RedLoader. On the Modstoke loader it now stays off and says so in the log: "This mod requires official RedLoader, you can install it using the SOTF Mods Launcher at https://sotf-mods.com/launcher".
+
 ## 1.0.14
 - Dedicated servers: Kelvin and Virginia sit still while they ride along. Before, their minds kept running on a server and they kept trying to walk off while sitting in the seat. The same fix covers a creature hanging from an excavator's bucket. Only the server needs this version.
 

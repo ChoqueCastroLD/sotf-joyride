@@ -5,21 +5,33 @@ namespace Joyride;
 
 public class JoyrideMod : SonsMod, ICustomSaveable<Data>, IOnBeforeLoadSaveReceiver
 {
+    // Only on the official RedLoader (OfficialLoader.cs): on Modstoke the mod is not registered at all.
+    protected override void OnPreSupportModule() => OfficialLoader.Check("Joyride");
+
     public string Name => "Joyride";
     public bool IncludeInPlayerSave => false;
     public Data Save() => Garage.Save();
     public void Load(Data data) => Garage.Load(data);
 
     // (Before the save is read: its data must find the mod registered.)
-    public void OnBeforeLoadSave() => Setup();
+    public void OnBeforeLoadSave()
+    {
+        if (OfficialLoader.Missing) return;
+        Setup();
+    }
 
     bool _setup;
 
-    protected override void OnSdkInitialized() => Setup();
+    protected override void OnSdkInitialized()
+    {
+        if (OfficialLoader.Missing) return;
+        Setup();
+    }
 
     // A dedicated server never calls OnSdkInitialized: it sets up here, and starts once the world has ground.
     protected override void OnGameStart()
     {
+        if (OfficialLoader.Missing) return;
         Setup();
         Core.Started = true;
     }
