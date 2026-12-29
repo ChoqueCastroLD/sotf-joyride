@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.16
+- Fixed: with something to pick up right at a vehicle, one press could pick it up and put you in the seat as well. The item goes first now.
+
 ## 1.0.15
 - Runs only on the official RedLoader. On the Modstoke loader it now stays off and says so in the log: "This mod requires official RedLoader, you can install it using the SOTF Mods Launcher at https://sotf-mods.com/launcher".
 

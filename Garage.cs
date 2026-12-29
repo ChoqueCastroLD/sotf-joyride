@@ -146,7 +146,7 @@ public static class Garage
         if (Core.Ds) return;
         Fx.Engines();
         if (Time.time >= _nextFocus) Focus();
-        if (_focus.Act != Act.None && !Rider.Seated && LocalPlayer.IsInWorld && Sons.Input.InputSystem.InputMapping.@default.Take.WasPressedThisFrame()) Use(_focus);
+        if (_focus.Act != Act.None && !Rider.Seated && LocalPlayer.IsInWorld && TakeKey.Pressed()) Use(_focus);
     }
 
     // (Tests press the key this way.)
@@ -205,7 +205,7 @@ public static class Garage
     {
         _nextFocus = Time.time + 0.1f;
         var best = default(Option);
-        if (!Rider.Seated && LocalPlayer.IsInWorld && LocalPlayer.MainCamTr)
+        if (!Rider.Seated && LocalPlayer.IsInWorld && LocalPlayer.MainCamTr && !TakeKey.Busy)
         {
             var eye = LocalPlayer.MainCamTr.position;
             var look = LocalPlayer.MainCamTr.forward;
